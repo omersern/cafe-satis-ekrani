@@ -13,10 +13,11 @@ export default function ScreenViewerModal({ computer, onClose }) {
   const [viewportSize, setViewportSize] = useState({ width: 0, height: 0 });
   const shellRef = useRef(null);
   const viewportRef = useRef(null);
-  const imageRef = useRef(null);
+  const canvasRef = useRef(null);
   const imageSurfaceRef = useRef(null);
   const cursorRef = useRef(null);
-  const latestFrameRef = useRef('');
+  const pendingFrameRef = useRef(null);
+  const decodingRef = useRef(false);
   const socketRef = useRef(null);
   const moveFrameRef = useRef(0);
   const pendingMoveRef = useRef(null);
@@ -69,25 +70,58 @@ export default function ScreenViewerModal({ computer, onClose }) {
           } catch { /* geçersiz kontrol mesajı */ }
           return;
         }
-        const nextUrl = URL.createObjectURL(new Blob([data], { type: 'image/jpeg' }));
         clearTimeout(streamTimer);
-        const previous = latestFrameRef.current;
-        latestFrameRef.current = nextUrl;
-        if (previous.startsWith('blob:')) URL.revokeObjectURL(previous);
-        const image = imageRef.current;
-        if (image) image.src = nextUrl;
-        else if (!revealed) {
-          revealed = true;
-          setHasFrame(true);
-        }
-        frames += 1;
-        const now = performance.now();
-        if (now - started >= 1000) {
-          setFps(Math.round(frames * 1000 / (now - started)));
-          frames = 0;
-          started = now;
-        }
-        setError((current) => (current ? '' : current));
+        pendingFrameRef.current = data;
+        const drawLatest = async () => {
+          if (decodingRef.current) return;
+          const next = pendingFrameRef.current;
+          pendingFrameRef.current = null;
+          if (!next) return;
+          decodingRef.current = true;
+          try {
+            const bitmap = await createImageBitmap(new Blob([next], { type: 'image/jpeg' }));
+            if (cancelled) {
+              bitmap.close();
+              return;
+            }
+            const canvas = canvasRef.current;
+            if (canvas) {
+              if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
+                canvas.width = bitmap.width;
+                canvas.height = bitmap.height;
+                setFrameSize((current) => (
+                  current.width === bitmap.width && current.height === bitmap.height
+                    ? current
+                    : { width: bitmap.width, height: bitmap.height }
+                ));
+              }
+              const context = canvas.getContext('2d', { alpha: false });
+              if (context) {
+                context.imageSmoothingEnabled = true;
+                context.drawImage(bitmap, 0, 0);
+              }
+            }
+            bitmap.close();
+            if (!revealed) {
+              revealed = true;
+              setHasFrame(true);
+            }
+            setError((current) => (current ? '' : current));
+            frames += 1;
+            const now = performance.now();
+            if (now - started >= 1000) {
+              setFps(Math.round(frames * 1000 / (now - started)));
+              frames = 0;
+              started = now;
+            }
+          } catch {
+            // bozuk kare atlanır, sonraki kare çizilir
+          } finally {
+            decodingRef.current = false;
+            if (pendingFrameRef.current) drawLatest();
+          }
+        };
+        drawLatest();
       };
       socket.onerror = () => setError('Canlı görüntü bağlantısı kurulamadı.');
       socket.onclose = () => { setConnected(false); setControlling(false); setError((value) => value || 'Canlı görüntü bağlantısı kapandı.'); };
@@ -99,7 +133,7 @@ export default function ScreenViewerModal({ computer, onClose }) {
       socket?.close();
       clearTimeout(streamTimer);
       socketRef.current = null;
-      if (latestFrameRef.current.startsWith('blob:')) URL.revokeObjectURL(latestFrameRef.current);
+      pendingFrameRef.current = null;
       if (moveFrameRef.current) cancelAnimationFrame(moveFrameRef.current);
       queueCommand({ machineId: computer.machineId, commandType: 'screen_stream_stop' }).catch(() => {});
     };
@@ -218,43 +252,30 @@ export default function ScreenViewerModal({ computer, onClose }) {
           </div>
         </header>
         <main ref={viewportRef} className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black" style={{ flex: '1 1 0%', minHeight: 0, backgroundColor: '#000' }}>
-          {hasFrame ? (
-            <div
-              ref={imageSurfaceRef}
-              className={`relative shrink-0 overflow-hidden ${controlling ? 'cursor-none ring-2 ring-inset ring-blue-500/70' : ''}`}
-              style={{ width: fittedSize.width, height: fittedSize.height }}
-              tabIndex={controlling ? 0 : -1}
-              onPointerMove={(e) => pointer(e, 'move')}
-              onPointerDown={(e) => { e.currentTarget.focus(); e.currentTarget.setPointerCapture?.(e.pointerId); pointer(e, 'down'); }}
-              onPointerUp={(e) => pointer(e, 'up')}
-              onContextMenu={(e) => { if (controlling) e.preventDefault(); }}
-              onWheel={(e) => {
-                if (!controlling) return;
-                const point = position(e);
-                if (!point) return;
-                e.preventDefault();
-                send({ type: 'input', event: { kind: 'wheel', deltaY: Math.round(e.deltaY), ...point } });
-              }}
-            >
-              <img
-                ref={(node) => {
-                  imageRef.current = node;
-                  if (node && latestFrameRef.current) node.src = latestFrameRef.current;
-                }}
-                alt={`${computer.name} canlı ekranı`}
-                draggable="false"
-                className="h-full w-full select-none"
-                onLoad={(event) => {
-                  const { naturalWidth: width, naturalHeight: height } = event.currentTarget;
-                  setFrameSize((current) => current.width === width && current.height === height ? current : { width, height });
-                }}
-              />
-              <span
-                ref={cursorRef}
-                className="pointer-events-none absolute left-0 top-0 z-10 hidden h-3.5 w-3.5 rounded-full border-2 border-white bg-sky-500 shadow"
-              />
-            </div>
-          ) : <div className="absolute inset-0 grid place-items-center"><div className="text-center"><span className="mx-auto block h-7 w-7 animate-spin rounded-full border-2 border-zinc-700 border-t-blue-400" /><p className="mt-3 text-sm text-zinc-400">Client yayını başlatılıyor…</p></div></div>}
+          <div
+            ref={imageSurfaceRef}
+            className={`relative shrink-0 overflow-hidden ${controlling ? 'cursor-none ring-2 ring-inset ring-blue-500/70' : ''}`}
+            style={{ width: fittedSize.width, height: fittedSize.height, visibility: hasFrame ? 'visible' : 'hidden' }}
+            tabIndex={controlling ? 0 : -1}
+            onPointerMove={(e) => pointer(e, 'move')}
+            onPointerDown={(e) => { e.currentTarget.focus(); e.currentTarget.setPointerCapture?.(e.pointerId); pointer(e, 'down'); }}
+            onPointerUp={(e) => pointer(e, 'up')}
+            onContextMenu={(e) => { if (controlling) e.preventDefault(); }}
+            onWheel={(e) => {
+              if (!controlling) return;
+              const point = position(e);
+              if (!point) return;
+              e.preventDefault();
+              send({ type: 'input', event: { kind: 'wheel', deltaY: Math.round(e.deltaY), ...point } });
+            }}
+          >
+            <canvas ref={canvasRef} className="h-full w-full select-none" />
+            <span
+              ref={cursorRef}
+              className="pointer-events-none absolute left-0 top-0 z-10 hidden h-3.5 w-3.5 rounded-full border-2 border-white bg-sky-500 shadow"
+            />
+          </div>
+          {!hasFrame && <div className="absolute inset-0 grid place-items-center"><div className="text-center"><span className="mx-auto block h-7 w-7 animate-spin rounded-full border-2 border-zinc-700 border-t-blue-400" /><p className="mt-3 text-sm text-zinc-400">Client yayını başlatılıyor…</p></div></div>}
           {controlling && <div className="pointer-events-none absolute left-4 top-4 rounded-full border border-blue-400/30 bg-blue-500/90 px-3 py-1.5 text-xs font-semibold shadow-lg">Kontrol sizde</div>}
           {error && <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-white/10 bg-zinc-900/95 px-4 py-2 text-xs text-zinc-300 shadow-xl">{error}</span>}
         </main>
