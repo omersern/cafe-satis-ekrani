@@ -525,10 +525,8 @@ export default function Sale() {
     if (name === 'payment') {
       try {
         const permission = await getPaymentPermission();
-        if (!permission?.status || !permission.data?.enabled) {
-          showError('Bu cihazda ödeme alma kapalı. İzin buluttaki Cafe cihaz ayarlarından açılabilir.');
-          return;
-        }
+        // Ödeme izni kapalı cihaz yine Cari'ye yazabilir; modal yalnızca Cari'yi gösterir.
+        data = { ...data, currentAccountOnly: !permission?.status || !permission.data?.enabled };
       } catch {
         showError('Ödeme izni kontrol edilemedi. Tekrar deneyin.');
         return;
@@ -1267,6 +1265,7 @@ export default function Sale() {
           onError={showError}
           onConfirm={openConfirm}
           onBusyChange={setIsPaymentLoading}
+          currentAccountOnly={Boolean(modalData.currentAccountOnly)}
         />
       )}
 

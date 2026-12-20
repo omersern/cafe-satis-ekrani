@@ -14,6 +14,9 @@ import { saleBtn } from './ui/SaleModal';
 import SaleToast from './ui/SaleToast';
 import useEscapeClose from '../../hooks/useEscapeClose';
 
+const isCurrentAccountMethod = (m) => ['name', 'friendly_name']
+  .some((key) => String(m?.[key] || '').trim().toLocaleLowerCase('tr-TR') === 'cari');
+
 export default function PaymentModal({
   additionId,
   cartTotals,
@@ -23,9 +26,12 @@ export default function PaymentModal({
   onSuccess,
   onConfirm,
   onBusyChange,
+  // Cihazda ödeme alma kapalıyken: yalnızca Cari'ye yazılabilir.
+  currentAccountOnly = false,
 }) {
+  const lockedMethodId = currentAccountOnly ? (paymentMethods.find(isCurrentAccountMethod)?.id ?? '') : '';
   const [keypadValue, setKeypadValue] = useState('0');
-  const [selectedMethod, setSelectedMethod] = useState('');
+  const [selectedMethod, setSelectedMethod] = useState(lockedMethodId);
   const [selectedProducts, setSelectedProducts] = useState([]);
   const [paymentProducts, setPaymentProducts] = useState([]);
   const [additionPayments, setAdditionPayments] = useState([]);
@@ -133,9 +139,9 @@ export default function PaymentModal({
 
   const resetPaymentForm = useCallback(() => {
     setSelectedProducts([]);
-    setSelectedMethod('');
+    setSelectedMethod(lockedMethodId);
     setKeypadValue('0');
-  }, []);
+  }, [lockedMethodId]);
 
   const handleProductSelect = (productId, isChecked, amount = 1) => {
     setSelectedProducts((prev) => {
@@ -161,7 +167,9 @@ export default function PaymentModal({
     (m) => m.friendly_name?.includes('İkram') || m.name?.includes('İkram'),
   );
 
-  const visibleMethods = paymentMethods.filter((m) => m.id !== 4 || selectedProducts.length > 0);
+  const visibleMethods = currentAccountOnly
+    ? paymentMethods.filter(isCurrentAccountMethod)
+    : paymentMethods.filter((m) => m.id !== 4 || selectedProducts.length > 0);
 
   useEffect(() => {
     modalRef.current?.focus();
@@ -216,6 +224,10 @@ export default function PaymentModal({
 
   const handlePay = async () => {
     const amount = parseFloat(keypadValue);
+    if (currentAccountOnly && !lockedMethodId) {
+      showPaymentError('Bu cihazda ödeme alma kapalı ve Cari ödeme yöntemi tanımlı değil.');
+      return;
+    }
     if (!selectedMethod || amount <= 0) {
       showPaymentError('Lütfen bir ödeme yöntemi seçin ve geçerli bir tutar girin.');
       return;
@@ -463,7 +475,9 @@ export default function PaymentModal({
                       </span>
                       <div className="flex items-center text-white">
                         <span>{parseFloat(p.amount).toFixed(2)} ₺</span>
-                        <button type="button" onClick={() => handleRemovePayment(p.id)} disabled={isOverlayActive} className="ml-2 text-lg text-slate-500 transition-colors hover:text-red-400 disabled:opacity-40">×</button>
+                        {(!currentAccountOnly || Number(p.payment_type) === Number(lockedMethodId)) && (
+                          <button type="button" onClick={() => handleRemovePayment(p.id)} disabled={isOverlayActive} className="ml-2 text-lg text-slate-500 transition-colors hover:text-red-400 disabled:opacity-40">×</button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -493,6 +507,11 @@ export default function PaymentModal({
             </div>
 
             <div className="mt-auto">
+              {currentAccountOnly && (
+                <p className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+                  Bu cihazda ödeme alma kapalı. Yalnızca Cari'ye yazabilirsiniz.
+                </p>
+              )}
               <div className="mb-3 mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
                 {visibleMethods.map((m) => (
                   <button
