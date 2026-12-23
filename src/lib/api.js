@@ -1,5 +1,6 @@
 import { refreshSaleCatalog } from './saleCatalog';
 import { cloudFetch } from './cloudClient';
+import { setStationTypes } from './stationTypes';
 import { redirectToLogin, shouldClearStaffSession, hadStaffToken } from './sessionAuth';
 
 const hardwareAction = (action, body = {}) => cloudJson(`/cafeapp/hardware/${action}`, {
@@ -65,7 +66,9 @@ export async function listComputers(params = {}) {
 }
 
 export async function getTablesState() {
-  return cloudJson('/cafeapp/tables-state');
+  const response = await cloudJson('/cafeapp/tables-state');
+  setStationTypes(response?.data?.stationTypes);
+  return response;
 }
 
 export async function listStationCategories() {
@@ -212,6 +215,7 @@ export function filterTariffsByServiceType(tariffs, serviceType) {
 export async function listTariffs(params = {}) {
   const serviceType = params.serviceType ?? params.service_type ?? null;
   const response = await cloudJson('/cafeapp/tariffs');
+  setStationTypes(response?.stationTypes);
   if (!serviceType || !Array.isArray(response?.data)) return response;
   return {
     ...response,

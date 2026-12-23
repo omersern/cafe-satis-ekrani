@@ -31,7 +31,7 @@ import { purgeLegacyDraftKeys } from '../lib/additionFormat';
 import { runSaleTransaction } from '../lib/saleLoading';
 import { removeSplitBillPlan } from '../lib/splitBillStore';
 import { applyTimeLineRounding, computeCartTotals } from '../lib/additionDiscount';
-import { ADDITION_PERMISSIONS, TABLE_TIMER_PERMISSIONS } from '../lib/permissions';
+import { ADDITION_PERMISSIONS, TABLE_PERMISSIONS, TABLE_TIMER_PERMISSIONS } from '../lib/permissions';
 import { usePermissions } from '../hooks/usePermissions';
 import {
   endSession,
@@ -45,6 +45,7 @@ import {
   startTableTimer,
   stopTableTimer,
 } from '../lib/api';
+import { isTimerTable } from '../lib/stationTypes';
 import { saleApi, saleApiJson } from '../lib/saleApi';
 import { loadSaleCatalog, refreshSaleCatalog, readSaleCatalogCache } from '../lib/saleCatalog';
 import {
@@ -54,18 +55,6 @@ import {
   resolveInitialSelection,
 } from '../lib/categoryTree';
 import { useAuth } from '../context/AuthContext';
-
-/**
- * Süre sayaçlı masa mı? PC/PlayStation/VR/bilardo/masa tenisi "Masayı Aç" ile bulut
- * adisyonundan açılır (PC ayrıca client seansı başlatır). Düz restoran masası
- * (masa/table/genel) süreyle ücretlendirilmez.
- */
-function isTimerTable(station) {
-  if (!station) return false;
-  const t = String(station.deviceType || station.device_type || '').toLowerCase().replace(/[\s_-]/g, '');
-  if (!t) return false;
-  return !['masa', 'table', 'genel'].includes(t);
-}
 
 /** Toolbar oturum/sayaç göstergesi — süre tiklerini sayma, sadece var/yok durumu. */
 function stationToolbarFingerprint(station) {
@@ -156,6 +145,7 @@ export default function Sale() {
   const canApplyDiscount = hasPermission(ADDITION_PERMISSIONS.DISCOUNT);
   const canStartTimer = hasPermission(TABLE_TIMER_PERMISSIONS.START);
   const canStopTimer = hasPermission(TABLE_TIMER_PERMISSIONS.STOP);
+  const canMoveTables = hasPermission(TABLE_PERMISSIONS.TRANSFER);
 
   useEffect(() => {
     refreshPermissions();
@@ -1041,7 +1031,8 @@ export default function Sale() {
   }, [getAdditionDetails]);
 
   const canTransferTable = Boolean(
-    cart?.addition?.id
+    canMoveTables
+    && cart?.addition?.id
     && tableInfo,
   );
   const canTransferToTable = Boolean(
@@ -1166,6 +1157,7 @@ export default function Sale() {
               setCurrentView={setCurrentView}
               onError={showError}
               onTransferred={handleTableTransferred}
+              canMoveTables={canMoveTables}
               focusTableId={tableInfo ? (selectedStation?.cloudId || selectedStation?.id || cart?.table?.id) : null}
               focusCategoryName={tableInfo?.category ?? null}
               loginRequests={loginRequests.requests}

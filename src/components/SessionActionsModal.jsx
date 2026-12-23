@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { endSession, extendSession, listComputers, money, queueCommand } from '../lib/api';
+import { stationTypeLabel } from '../lib/stationTypes';
 import ScreenViewerModal from './ScreenViewerModal';
 import useEscapeClose from '../hooks/useEscapeClose';
 
@@ -73,14 +74,7 @@ export default function SessionActionsModal({ computer, session, onClose, onChan
   const isClient = Boolean(computer.machineId);
   const online = isClient && liveLastSeen && (now - new Date(liveLastSeen).getTime()) < 25000;
 
-  const typeLabel = {
-    pc: 'PC',
-    playstation: 'PlayStation',
-    vr: 'VR',
-    bilardo: 'Bilardo',
-    masatenisi: 'Masa Tenisi',
-    table: 'Masa',
-  }[computer.deviceType] || 'Masa';
+  const typeLabel = stationTypeLabel(computer.deviceType);
   const statusChip = awaiting
     ? { text: 'Hesap bekliyor', cls: 'bg-red-500/15 text-red-500' }
     : session.isPaused

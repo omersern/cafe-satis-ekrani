@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import MetroShell from '../components/metro/MetroShell';
 import { listTariffs, money } from '../lib/api';
-
-const SERVICE_LABELS = {
-  pc: 'PC / İnternet',
-  playstation: 'PlayStation',
-  bilardo: 'Bilardo',
-  vr: 'VR',
-  masatenisi: 'Masa Tenisi',
-};
-
-const SERVICE_ORDER = ['pc', 'playstation', 'bilardo', 'vr', 'masatenisi', 'general'];
+import { stationTypeLabel, stationTypeOrder } from '../lib/stationTypes';
 
 function groupTariffs(rows) {
   const groups = new Map();
@@ -19,18 +10,14 @@ function groupTariffs(rows) {
     if (!groups.has(key)) {
       groups.set(key, {
         key,
-        label: key === 'general' ? 'Genel / Tüm servisler' : SERVICE_LABELS[key] || key,
+        label: key === 'general' ? 'Genel / Tüm servisler' : stationTypeLabel(key, key),
         rows: [],
       });
     }
     groups.get(key).rows.push(tariff);
   }
-  return Array.from(groups.values()).sort((a, b) => {
-    const aIndex = SERVICE_ORDER.indexOf(a.key);
-    const bIndex = SERVICE_ORDER.indexOf(b.key);
-    return (aIndex < 0 ? 999 : aIndex) - (bIndex < 0 ? 999 : bIndex)
-      || a.label.localeCompare(b.label, 'tr');
-  });
+  return Array.from(groups.values()).sort((a, b) =>
+    stationTypeOrder(a.key) - stationTypeOrder(b.key) || a.label.localeCompare(b.label, 'tr'));
 }
 
 /**

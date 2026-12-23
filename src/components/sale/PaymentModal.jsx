@@ -23,6 +23,7 @@ export default function PaymentModal({
   onClose,
   paymentMethods,
   onPaymentSuccess,
+  onError,
   onSuccess,
   onConfirm,
   onBusyChange,
@@ -212,6 +213,7 @@ export default function PaymentModal({
     if (selectedMethod == 2) {
       openCashDrawer().catch(console.error);
     }
+    if (response.print_warning) onError?.(response.print_warning);
     if (response.close === 1) {
       await onPaymentSuccess(true);
       return;
@@ -220,7 +222,7 @@ export default function PaymentModal({
     resetPaymentForm();
     await refreshPaymentData(true);
     await onPaymentSuccess(false);
-  }, [selectedMethod, onPaymentSuccess, resetPaymentForm, refreshPaymentData, markShareAfterPayment]);
+  }, [selectedMethod, onError, onPaymentSuccess, resetPaymentForm, refreshPaymentData, markShareAfterPayment]);
 
   const handlePay = async () => {
     const amount = parseFloat(keypadValue);

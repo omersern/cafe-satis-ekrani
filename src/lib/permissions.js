@@ -9,6 +9,10 @@ export const TABLE_TIMER_PERMISSIONS = {
   STOP: 'table.timer.stop',
 };
 
+export const TABLE_PERMISSIONS = {
+  TRANSFER: 'table.transfer',
+};
+
 export const PERMS = {
   VIEW_METRO: 'view_metro',
   MANAGE_COMPUTERS: 'manage_computers',
@@ -48,6 +52,7 @@ const ADMIN_EXTRA = new Set([
   ADDITION_PERMISSIONS.DISCOUNT,
   TABLE_TIMER_PERMISSIONS.START,
   TABLE_TIMER_PERMISSIONS.STOP,
+  TABLE_PERMISSIONS.TRANSFER,
   PERMS.DAY_CLOSE,
   PERMS.MANAGE_TARIFFS,
   PERMS.MANAGE_SETTINGS,

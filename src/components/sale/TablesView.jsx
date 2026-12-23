@@ -10,6 +10,7 @@ import {
   getTableAdditionId,
   tableHasActiveSession,
 } from '../../lib/tableTransfer';
+import { isTimerTable, stationTypeLabel } from '../../lib/stationTypes';
 import { saleBtn } from './ui/SaleModal';
 import TimerTableModal from './modals/TimerTableModal';
 import ScreenViewerModal from '../ScreenViewerModal';
@@ -167,11 +168,6 @@ function canRunBulkAction(table, action) {
     : Boolean(table.machineId) && isClientOnline(table);
 }
 
-function isTimerTable(table) {
-  const type = String(table?.deviceType || '').toLowerCase().replace(/[\s_-]/g, '');
-  return Boolean(type) && !['masa', 'table', 'genel'].includes(type);
-}
-
 /**
  * posv2 TablesView UI + cafe POSM istasyonları.
  * Seçim → window.env table_* + getAdditionDetails (Sale posv2).
@@ -183,6 +179,7 @@ export default function TablesView({
   setCurrentView,
   onError,
   onTransferred,
+  canMoveTables = false,
   loginRequests = [],
   loginRequestBusyId,
   onApproveLoginRequest,
@@ -487,7 +484,7 @@ export default function TablesView({
     if (event.target?.closest?.('[data-table-action]')) return;
 
     const timer = getTimerFor(table);
-    if (!canTransferFromTable(table, timer)) return;
+    if (!canMoveTables || !canTransferFromTable(table, timer)) return;
     const additionId = getTableAdditionId(table, timer);
     if (!additionId) return;
 
@@ -926,23 +923,12 @@ export default function TablesView({
                 const running = Boolean(timer);
                 const activeCounter = timer || table.session || null;
                 const occupied = running || Boolean(table.additions[0]) || Boolean(table.session);
-                const transferable = canTransferFromTable(table, timer);
+                const transferable = canMoveTables && canTransferFromTable(table, timer);
                 const requests = loginRequests.filter(
                   (request) => String(request.machineId) === String(table.machineId)
                 );
                 const request = requests[0];
-                const typeLabel =
-                  table.deviceType === 'pc'
-                    ? 'PC'
-                    : table.deviceType === 'playstation'
-                      ? 'PS'
-                      : table.deviceType === 'vr'
-                        ? 'VR'
-                        : table.deviceType === 'bilardo'
-                          ? 'Bilardo'
-                          : table.deviceType === 'masatenisi'
-                            ? 'Masa Tenisi'
-                            : 'Masa';
+                const typeLabel = stationTypeLabel(table.deviceType);
                 // Online/offline yalnızca istemci programı çalışan PC'ler için anlamlı.
                 const isClient = table.deviceType === 'pc' && Boolean(table.machineId);
                 const online = isClient && isClientOnline(table);
@@ -1009,7 +995,7 @@ export default function TablesView({
                           />
                         )}
                       </div>
-                      <div className="mt-1 text-xs uppercase tracking-wide opacity-80">{typeLabel}</div>
+                      <div className="mt-1 break-words text-xs uppercase tracking-wide opacity-80">{typeLabel}</div>
                       <div className="sale-table-tile-status mt-1 text-sm opacity-90">
                         {locked && (
                           <span className="mr-2 text-xs font-semibold">Kilitli</span>
