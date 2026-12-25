@@ -13,6 +13,7 @@ export default function CustomerModal({
 }) {
   const [searchInput, setSearchInput] = useState('');
   const [searchResults, setSearchResults] = useState([]);
+  const [searchError, setSearchError] = useState('');
   const [additionCustomers, setAdditionCustomers] = useState([]);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
   const [showAddCustomer, setShowAddCustomer] = useState(false);
@@ -38,6 +39,7 @@ export default function CustomerModal({
   useEffect(() => { loadAdditionCustomers(); }, [loadAdditionCustomers]);
 
   useEffect(() => {
+    setSearchError('');
     if (debouncedSearch.length < 2) {
       setSearchResults([]);
       return;
@@ -51,8 +53,12 @@ export default function CustomerModal({
           body: JSON.stringify({ searchTerm: debouncedSearch }),
         });
         if (active) setSearchResults(response.data || []);
-      } catch {
-        if (active) setSearchResults([]);
+      } catch (error) {
+        // Sunucu boş sonucu da yetki hatasını da mesajla döner; ikisi de gösterilir.
+        if (active) {
+          setSearchResults([]);
+          setSearchError(error.message);
+        }
       }
     })();
     return () => { active = false; };
@@ -183,10 +189,9 @@ export default function CustomerModal({
                   </button>
                 ))}
               </div>
-            ) : debouncedSearch.length > 5 ? (
+            ) : searchError ? (
               <div className="py-8 text-center">
-                <p className="font-semibold text-rose-300">Sonuç bulunamadı</p>
-                <p className="mb-4 mt-1 text-sm text-slate-500">Aradığınız kişi müşteri olarak eklenmemiş.</p>
+                <p className="mb-4 font-semibold text-rose-300">{searchError}</p>
                 <button type="button" onClick={() => setShowAddCustomer(true)} className={saleBtn.primary}>
                   Müşteri oluştur
                 </button>

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { saleApi } from '../../lib/saleApi';
+import { cloudFetch } from '../../lib/cloudClient';
 import { openCashDrawer } from '../../lib/api';
 import { recomputePaidFromPayments } from '../../lib/splitBill';
 import { loadSplitBillPlan, removeSplitBillPlan, saveSplitBillPlan } from '../../lib/splitBillStore';
@@ -16,6 +17,18 @@ import useEscapeClose from '../../hooks/useEscapeClose';
 
 const isCurrentAccountMethod = (m) => ['name', 'friendly_name']
   .some((key) => String(m?.[key] || '').trim().toLocaleLowerCase('tr-TR') === 'cari');
+
+async function additionHasCustomer(additionId) {
+  const { data } = await cloudFetch('/app/addition/customer/list', {
+    method: 'POST',
+    body: JSON.stringify({ addition_id: additionId }),
+  });
+  // Müşterisi olmayan adisyonda data boş dizi gelir; hiç yoksa yetki veya sunucu hatasıdır.
+  if (!Array.isArray(data?.data)) {
+    throw new Error(data?.message || 'Müşteri kontrolü yapılamadı.');
+  }
+  return data.data.length > 0;
+}
 
 export default function PaymentModal({
   additionId,
@@ -247,6 +260,11 @@ export default function PaymentModal({
     setIsPaying(true);
     clearPaymentError();
     try {
+      const method = paymentMethods.find((m) => Number(m.id) === Number(selectedMethod));
+      if (isCurrentAccountMethod(method) && !await additionHasCustomer(additionId)) {
+        showPaymentError('Cari ödeme için önce "Müşteri Seç" ile adisyona müşteri ekleyin.');
+        return;
+      }
       let response;
       let paidAmount = amount;
       if (selectedProducts.length > 0) {

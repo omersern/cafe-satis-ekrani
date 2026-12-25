@@ -102,7 +102,7 @@ export default function Cart({
               </span>
             )}
           </div>
-          {cart && !tableInfo && (
+          {cart && (
             <button
               type="button"
               onClick={onCustomerClick}
