@@ -360,3 +360,7 @@ p.err>button,div.err>button{flex:none}.scroll>.err{padding:10px 10px 10px 16px;m
 .tile[data-s=over]>.tile-f{--b:#0000003d}.tile[data-s=paused]>.tile-f{--b:color-mix(in oklab,var(--danger-solid,#c4303b) 55%,var(--surface))}.tile:is([data-s=req],[data-target])>.tile-f{--b:var(--accent);--c:#fff}
 :root:not([data-theme=dark]) .tile[data-s=paused]>.tile-f{--c:#3a1013}
 @media(max-width:820px),(max-height:520px){.tile.tile{height:128px}}[data-touch] .tile.tile{height:150px}
+/* Tüm masalar listelenirken kategori adı ortada ve büyük */
+.group[data-all]>header{align-items:center;gap:16px;margin-top:6px}.group[data-all]>header::before,.group[data-all]>header::after{content:"";flex:1;height:2px;border-radius:2px;background:var(--border)}
+.group[data-all] h2{min-width:0;font-size:1.625rem;line-height:1.2;font-weight:600;text-align:center;overflow-wrap:anywhere;color:var(--foreground)}
+@media(max-width:820px),(max-height:520px){.group[data-all] h2{font-size:1.375rem}}

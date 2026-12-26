@@ -428,7 +428,7 @@ export default function TablesView({
       )}
       <div className="scroll" ref={scrollRef}>
         {groups.map(([item, list]) => list.length > 0 && (
-          <section key={item.id} className="group">
+          <section key={item.id} className="group" data-all={shownCategory === ALL || undefined}>
             <header><h2>{item.name}</h2></header>
             <div className="grid">
               {list.map((table) => {
