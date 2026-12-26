@@ -63,14 +63,14 @@ export default function ScreenViewerModal({ computer, onClose }) {
         const bitmap = await createImageBitmap(new Blob([frame], { type: 'image/jpeg' }));
         const canvas = canvasRef.current;
         if (!cancelled && canvas) {
-          if (canvas.width !== bitmap.width || canvas.height !== bitmap.height) {
-            canvas.width = bitmap.width;
-            canvas.height = bitmap.height;
+          // Ölçü şimdi okunur: React güncellemeyi close() sonrasında çalıştırabilir, o zaman bitmap 0x0 döner ve pencere zıplar.
+          const { width, height } = bitmap;
+          if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
           }
           setFrameSize((current) => (
-            current.width === bitmap.width && current.height === bitmap.height
-              ? current
-              : { width: bitmap.width, height: bitmap.height }
+            current.width === width && current.height === height ? current : { width, height }
           ));
           canvas.getContext('2d', { alpha: false })?.drawImage(bitmap, 0, 0);
           if (!revealed) {
