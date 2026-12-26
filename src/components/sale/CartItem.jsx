@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Check, Trash2 } from 'lucide-react';
+import { Check, Pencil, Trash2 } from 'lucide-react';
 import { buildBundleDisplay, buildVariantDisplay, splitProductNoteLines } from '../../lib/additionFormat';
 import { Step, buzz, ic, sm, tl } from '../ui/ui';
 
@@ -87,7 +87,7 @@ export default function CartItem({ product, variantGroups, variants, onAmountCha
         <button type="button" className="nm" title="Fiyatı değiştir" aria-label={`${product.name}, ${tl(price)}, fiyatı değiştir`} onClick={() => onPriceChange(product)}>
           <b>{product.name}</b>
           {details.map((line, i) => <small key={i} title={line}>{line}</small>)}
-          {(amount !== 1 || !details.length) && <small className="num">{tl(price)}</small>}
+          <small className="num prc">{tl(price)}<Pencil size={12} aria-hidden /></small>
         </button>
         <Step
           n={amount}

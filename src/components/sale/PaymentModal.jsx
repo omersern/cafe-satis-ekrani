@@ -61,12 +61,10 @@ export default function PaymentModal({
   // Cihazda ödeme alma kapalıyken: yalnızca Cari'ye yazılabilir.
   currentAccountOnly = false,
 }) {
-  const visibleMethods = currentAccountOnly ? paymentMethods.filter(isCurrentAccountMethod) : paymentMethods;
-  const defaultMethodId = (visibleMethods.find((method) => isMethod(method, 'nakit')) || visibleMethods[0])?.id ?? null;
   const { remaining } = cartTotals;
 
   const [mode, setMode] = useState('typed'); // typed | items | split
-  const [methodId, setMethodId] = useState(initialMethodId ?? defaultMethodId);
+  const [methodId, setMethodId] = useState(initialMethodId);
   const [typed, setTyped] = useState(null); // null: kalan tutar ya da kesri
   const [fraction, setFraction] = useState(1);
   const [picked, setPicked] = useState({}); // satır -> adet
@@ -84,9 +82,13 @@ export default function PaymentModal({
   const busy = isPaying || isRefreshing;
   useEscapeClose(onClose, !busy);
 
-  const method = visibleMethods.find((item) => Number(item.id) === Number(methodId)) || null;
-  const isGift = isGiftMethod(method);
   const pickedList = payable.filter((item) => picked[item.id] > 0).map((item) => ({ id: item.id, amount: Math.min(picked[item.id], item.amount) }));
+  // İkram yalnızca ürüne verilir: ürün seçilmeden listede görünmez, seçim kalkınca ilk yönteme dönülür.
+  const canGift = mode === 'items' && pickedList.length > 0;
+  const visibleMethods = paymentMethods.filter((item) => (currentAccountOnly ? isCurrentAccountMethod(item) : canGift || !isGiftMethod(item)));
+  const method = visibleMethods.find((item) => Number(item.id) === Number(methodId)) || visibleMethods[0] || null;
+  if (method && method.id !== methodId) setMethodId(method.id);
+  const isGift = isGiftMethod(method);
   const pickedTotal = round(pickedList.reduce((sum, item) => sum + parseFloat(payable.find((row) => row.id === item.id).product_price) * item.amount, 0));
   const openShares = splitPlan ? splitPlan.shares.map((share, index) => [share, index]).filter(([, index]) => !splitPlan.paid[index]) : [];
   const paidShareCount = splitPlan ? splitPlan.shares.length - openShares.length : 0;
@@ -169,7 +171,6 @@ export default function PaymentModal({
   const pickMethod = (next) => {
     setMethodId(next.id);
     setError('');
-    if (isGiftMethod(next) && mode !== 'items') changeMode('items');
   };
   const pickItem = (item, count) => { setPicked((current) => ({ ...current, [item.id]: count })); setError(''); };
 
@@ -205,7 +206,6 @@ export default function PaymentModal({
     if (payLock.current || busy) return;
     if (currentAccountOnly && !method) { setError('Bu cihazda ödeme alma kapalı ve Cari ödeme yöntemi tanımlı değil.'); return; }
     if (!method) { setError('Ödeme yöntemi seçin.'); return; }
-    if (isGift && mode !== 'items') { setError('Tutar bazlı ikram alınamaz, ürün seçerek ilerleyin.'); return; }
     if (!(amount > 0)) { setError(mode === 'items' ? 'Önce ürün seçin.' : 'Tutarı yazın.'); return; }
     if (isGift && giftType == null) { setError('İkram tipini seçin.'); return; }
     if (isGift && !giftNote.trim()) { setError('İkram notunu yazın.'); return; }
@@ -302,7 +302,7 @@ export default function PaymentModal({
       history={history}
       products={products}
       disabled={busy}
-      canRemove={(payment) => !currentAccountOnly || Number(payment.payment_type) === Number(defaultMethodId)}
+      canRemove={(payment) => !currentAccountOnly || Number(payment.payment_type) === Number(visibleMethods[0]?.id)}
       onRemove={handleRemovePayment}
     />
   );
@@ -391,7 +391,7 @@ export default function PaymentModal({
             })}
           </div>
         )}
-        {isGift && mode === 'items' && (
+        {isGift && (
           <div className="gift">
             <div className="wrap" role="group" aria-label="İkram tipi">
               {giftTypes.map((item) => (

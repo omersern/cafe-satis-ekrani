@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight, ChefHat, Clock, History, MoreHorizontal, Percent, Play, Plus, Printer, RotateCcw, Tag, Trash2, UserPlus, UserRound,
@@ -10,6 +10,8 @@ import { Button, Drop, Head, Money, mt, sm, tl } from '../ui/ui';
 import CartItem from './CartItem';
 import { customerLabel } from './modals/AddCustomerModal';
 
+const DOUBLE_TAP_MS = 500;
+const CONFIRM_MS = 3000;
 const EXTEND_MINUTES = [15, 30, 60];
 
 export function SessionSection({ counter, session, isPc, manageLabel, onManage, onExtend }) {
@@ -90,6 +92,31 @@ export default function Cart({
       .catch(() => {});
     return () => { active = false; };
   }, [addition.id]);
+
+  // Üç noktaya iki kez basınca düğme kırmızı silme onayına döner; basılmazsa eski haline gelir
+  const [menu, setMenu] = useState(false);
+  const [asking, setAsking] = useState(0); // onayın çıktığı an
+  const dots = useRef(null);
+  useEffect(() => {
+    if (!menu || deletionBlocked) return undefined;
+    const opened = Date.now();
+    // Telefonda açık menü altındaki düğmeye basmayı engeller, o yüzden basılan yere bakılır
+    const again = (event) => {
+      const box = dots.current?.getBoundingClientRect();
+      if (!box || Date.now() - opened > DOUBLE_TAP_MS) return;
+      if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) return;
+      setMenu(false);
+      setAsking(Date.now());
+    };
+    window.addEventListener('pointerdown', again, true);
+    return () => window.removeEventListener('pointerdown', again, true);
+  }, [menu, deletionBlocked]);
+  useEffect(() => {
+    if (!asking) return undefined;
+    const timer = setTimeout(() => setAsking(0), CONFIRM_MS);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  const deleteLabel = isEditMode ? 'Adisyonu iptal et' : 'Adisyonu sil';
 
   const sendToKitchen = async () => {
     setSending(true);
@@ -176,20 +203,33 @@ export default function Cart({
               <button type="button" onClick={onPrint}><Printer {...sm} />Yazdır</button>
             </>
           )}
-          <Drop
+          {asking && !deletionBlocked ? (
+            <button
+              type="button"
+              className="sq sure"
+              aria-label={deleteLabel}
+              title={deleteLabel}
+              // İkinci dokunuşun devamı ya da üçüncü bir dokunuş onay sayılmaz
+              onClick={() => { if (Date.now() - asking > DOUBLE_TAP_MS) { setAsking(0); onCancelAddition(); } }}
+            >
+              <Trash2 {...sm} />
+            </button>
+          ) : <Drop
             side="top"
-            trigger={<button type="button" className="sq" aria-label="Diğer işlemler"><MoreHorizontal {...sm} /></button>}
+            open={menu}
+            onOpenChange={setMenu}
+            trigger={<button ref={dots} type="button" className="sq" aria-label="Diğer işlemler"><MoreHorizontal {...sm} /></button>}
             items={[
               ...(isEditMode ? [['Eski haline döndür', RotateCcw, onExitEditMode]] : [
                 ['Adisyona ad ver', Tag, onSettingsClick],
                 ['İşlem geçmişi', History, onOperationHistoryClick],
               ]),
               null,
-              [isEditMode ? 'Adisyonu iptal et' : 'Adisyonu sil', Trash2, onCancelAddition, {
+              [deleteLabel, Trash2, onCancelAddition, {
                 red: true, off: deletionBlocked, sub: deletionBlocked ? 'Önce açık oturumu kapatın' : null,
               }],
             ]}
-          />
+          />}
         </div>
         {(discount > 0 || paid > 0 || rounded) && <div className="kv"><span>Ara toplam</span><span className="num">{tl(subtotal)}</span></div>}
         {rounded && <div className="kv"><span>Yuvarlama, {tl(unroundedSubtotal)} yerine</span><span className="num">{roundingDifference > 0 ? '+' : '−'}{tl(Math.abs(roundingDifference))}</span></div>}

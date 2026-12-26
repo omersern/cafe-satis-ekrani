@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { NotebookPen, Plus, Search, SlidersHorizontal } from 'lucide-react';
 import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
@@ -13,7 +13,7 @@ const MARK_MS = 2600;
 export const isBundleProduct = (product) => product.is_bundle === true || Number(product.is_bundle) === 1;
 
 /** Dokunuş ürünü ekler; sağ tık, uzun basış ya da köşedeki düğme not ve adet açar. */
-function Product({ product, marked, count, kind, onAdd, onOptions }) {
+const Product = memo(({ product, marked, count, kind, onAdd, onOptions }) => {
   const press = useRef({});
   const start = (event) => {
     press.current.fired = false;
@@ -49,9 +49,13 @@ function Product({ product, marked, count, kind, onAdd, onOptions }) {
       )}
     </div>
   );
-}
+});
 
-export default function ProductGrid({ categories, products, variantGroups, bundleGroups, counts, loading, onAdd, onOptions }) {
+export default function ProductGrid({ categories, products, variantGroups, bundleGroups, counts, active, loading, onAdd, onOptions }) {
+  // Kutular sabit işlev alır: sepet değişince yalnız adedi değişen ürün yeniden çizilir
+  const latest = useRef({});
+  latest.current = { onAdd, onOptions };
+  const [add, options] = useMemo(() => [(product) => latest.current.onAdd(product), (product) => latest.current.onOptions(product)], []);
   const [rootId, setRootId] = useState(ALL);
   const [childId, setChildId] = useState(null);
   const [query, setQuery] = useState('');
@@ -91,6 +95,25 @@ export default function ProductGrid({ categories, products, variantGroups, bundl
   }, [products, categories, roots, root, child]);
   const empty = groups.every(([, , items]) => !items.length);
 
+  const sections = useMemo(() => groups.map(([id, name, items]) => items.length > 0 && (
+    <section key={id} className="group">
+      <header><h2>{term && child ? `${root.name}, ${name}` : name}</h2></header>
+      <div className="grid p">
+        {items.map((product) => (
+          <Product
+            key={product.id}
+            product={product}
+            marked={mark?.id === product.id}
+            kind={kinds.get(Number(product.id))}
+            count={counts.get(Number(product.id)) || 0}
+            onAdd={add}
+            onOptions={options}
+          />
+        ))}
+      </div>
+    </section>
+  )), [groups, kinds, counts, mark, term, root, child, add, options]);
+
   const missing = term && !products.some((product) => low(product.name).includes(term));
 
   // Arama listeyi süzmez: ürünün kategorisini açar, ürünü gösterip işaretler. Silinince önceki kategoriye döner.
@@ -122,6 +145,17 @@ export default function ProductGrid({ categories, products, variantGroups, bundl
     setMark(null);
   };
 
+  // Ekrandan çıkınca arama ve kategori başa döner
+  useEffect(() => {
+    if (active) return undefined;
+    const timer = setTimeout(() => {
+      pick(ALL, null);
+      setSearching(false);
+      if (scrollRef.current) scrollRef.current.scrollTop = 0;
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [active]);
+
   useEffect(() => {
     if (!mark) return undefined;
     document.querySelectorAll('.sub .chips [aria-pressed=true]').forEach((chip) => chip.scrollIntoView({ block: 'nearest', inline: 'center' }));
@@ -152,24 +186,7 @@ export default function ProductGrid({ categories, products, variantGroups, bundl
         {missing && <p className="soft miss" role="status">“{query.trim()}” bulunamadı</p>}
         {loading && !products.length ? <Loading>Ürünler yükleniyor</Loading> : empty ? (
           <EmptyState title="Bu kategoride ürün yok" description="Ürünleri yönetim panelinden ekleyebilirsiniz." />
-        ) : groups.map(([id, name, items]) => items.length > 0 && (
-          <section key={id} className="group">
-            <header><h2>{term && child ? `${root.name}, ${name}` : name}</h2></header>
-            <div className="grid p">
-              {items.map((product) => (
-                <Product
-                  key={product.id}
-                  product={product}
-                  marked={mark?.id === product.id}
-                  kind={kinds.get(Number(product.id))}
-                  count={counts.get(Number(product.id)) || 0}
-                  onAdd={onAdd}
-                  onOptions={onOptions}
-                />
-              ))}
-            </div>
-          </section>
-        ))}
+        ) : sections}
       </div>
     </>
   );

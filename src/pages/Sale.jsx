@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronRight, Layers, Plus, ReceiptText } from 'lucide-react';
@@ -68,6 +68,7 @@ export default function Sale() {
   const location = useLocation();
   const [currentView, setView] = useState(location.state?.view || VIEWS[0]);
   const direction = useRef(1);
+  const gridRef = useRef(null);
   const [pendingKitchenOrders, setPendingKitchenOrders] = useState(0);
   const [isEditMode, setIsEditMode] = useState(false);
   const [tableInfo, setTableInfo] = useState(null);
@@ -1136,6 +1137,29 @@ export default function Sale() {
 
   const showProducts = () => { setCurrentView('hizli-satis'); setSheet(false); };
   const productsVisible = currentView === 'hizli-satis';
+  // Yerleşim panelin varlığına bakar. CSS'te :has(>.pane) her değişiklikte bütün sayfayı yeniden hesaplatıyordu.
+  // Gizliyken odak almaz
+  const restGrid = useCallback((rest) => {
+    gridRef.current?.toggleAttribute('inert', rest);
+    gridRef.current?.toggleAttribute('data-idle', rest);
+  }, []);
+  useLayoutEffect(() => { if (!productsVisible) restGrid(true); }, []); // başka görünümde açıldıysa
+  useLayoutEffect(() => {
+    if (productsVisible) restGrid(false);
+    else gridRef.current?.nextElementSibling?.removeAttribute('inert'); // çıkarken geri dönüldüyse
+  }, [productsVisible, restGrid]);
+  // inert değişince içindeki her kutu yeniden hesaplanır; bunu kayma başlamadan bir kare önce yap
+  const prepareGrid = () => {
+    restGrid(false);
+    gridRef.current?.nextElementSibling?.setAttribute('inert', '');
+    return new Promise((resolve) => { setTimeout(resolve, 60); requestAnimationFrame(() => setTimeout(resolve)); });
+  };
+  const paneState = currentView === 'mutfak' ? null : sheet ? 'open' : '';
+  useLayoutEffect(() => {
+    if (paneState == null) return undefined;
+    document.documentElement.dataset.pane = paneState;
+    return () => { delete document.documentElement.dataset.pane; };
+  }, [paneState]);
   const renderCart = () => {
     if (addition) {
       return (
@@ -1243,24 +1267,37 @@ export default function Sale() {
         </header>
         <NetworkAlert networkStatus={networkStatus} />
         <div className="vw">
-          <AnimatePresence mode="popLayout" initial={false} custom={direction.current}>
-            <motion.div key={currentView} className="vw-in" custom={direction.current} variants={viewMotion} initial="enter" animate="show" exit="leave" transition={mt.spring.smooth}>
-              {currentView === 'hizli-satis' && (
-                <ProductGrid
-                  categories={catalog.categories}
-                  products={catalog.products}
-                  variantGroups={catalog.variantGroups}
-                  bundleGroups={catalog.bundleGroups}
-                  counts={counts}
-                  loading={!catalogReady}
-                  onAdd={handleAddProduct}
-                  onOptions={handleProductOptions}
-                />
-              )}
+          {/* Ürünler hep kurulu durur: her geçişte yüzlerce kutuyu baştan kurmak animasyonu donduruyordu. */}
+          <motion.div
+            ref={gridRef}
+            className="vw-in"
+            data-off={!productsVisible || undefined}
+            custom={1}
+            variants={viewMotion}
+            initial={false}
+            animate={productsVisible ? 'show' : 'leave'}
+            transition={mt.spring.smooth}
+            onAnimationComplete={(name) => restGrid(name === 'leave')}
+          >
+            <ProductGrid
+              categories={catalog.categories}
+              products={catalog.products}
+              variantGroups={catalog.variantGroups}
+              bundleGroups={catalog.bundleGroups}
+              counts={counts}
+              active={productsVisible}
+                loading={!catalogReady}
+              onAdd={handleAddProduct}
+              onOptions={handleProductOptions}
+            />
+          </motion.div>
+          <AnimatePresence initial={false} custom={direction.current}>
+            {!productsVisible && <motion.div key={currentView} className="vw-in" custom={direction.current} variants={viewMotion} initial="enter" animate="show" exit="leave" transition={mt.spring.smooth}>
               {currentView === 'masalar' && (
                 <TablesView
                   setCurrentView={setCurrentView}
                   onSelect={handleSelectTable}
+                  onOpening={prepareGrid}
                   beforeTransfer={() => tailRef.current}
                   onError={showError}
                   onNotice={showNotice}
@@ -1282,7 +1319,7 @@ export default function Sale() {
                 />
               )}
               {currentView === 'mutfak' && <KitchenView onStatusChange={loadPendingKitchenOrders} onError={showError} onConfirm={openConfirm} />}
-            </motion.div>
+            </motion.div>}
           </AnimatePresence>
         </div>
       </main>

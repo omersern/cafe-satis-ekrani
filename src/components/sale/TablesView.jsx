@@ -32,6 +32,8 @@ const WAITING_STATUSES = new Set(['over', 'req', 'bill', 'low']);
 export default function TablesView({
   setCurrentView,
   onSelect,
+  // Satış görünümü açılacak: ağır işler animasyondan önce bitsin
+  onOpening,
   beforeTransfer,
   onError,
   onNotice,
@@ -146,6 +148,12 @@ export default function TablesView({
   useEffect(() => { if (moving) setCategory(ALL); }, [moving]);
   useEscapeClose(moving && !drag ? onMoveEnd : undefined);
 
+  // İmleç kökten verilir: CSS'te :has(.ghost) her değişiklikte bütün sayfayı yeniden hesaplatıyordu
+  useEffect(() => {
+    document.documentElement.toggleAttribute('data-drag', Boolean(drag));
+    return () => document.documentElement.removeAttribute('data-drag');
+  }, [Boolean(drag)]);
+
   const evaluate = (source, target) => evaluateTransferTarget({
     sourceTableId: source.id,
     sourceDeviceType: source.deviceType,
@@ -183,7 +191,10 @@ export default function TablesView({
     clearTimeout(selectTimer.current);
     setPicked(table.id);
     if (await onSelect(table, timerOf(table)) === false) { setPicked(null); return; }
-    if (openSale) setCurrentView?.('hizli-satis');
+    if (!openSale) return;
+    // Adisyon bir karede çizilsin, görünüm sonraki karede kaysın
+    await onOpening?.();
+    setCurrentView?.('hizli-satis');
   };
 
   const pick = (table) => {

@@ -1,4 +1,4 @@
-import { Maximize } from 'lucide-react';
+import { Maximize, Minimize } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueCommand } from '../lib/api';
 import { getCloudScreenWsUrl } from '../lib/cloudClient';
@@ -247,6 +247,14 @@ export default function ScreenViewerModal({ computer, onClose }) {
     }
   }
 
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    const sync = () => setFull(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', sync);
+    return () => document.removeEventListener('fullscreenchange', sync);
+  }, []);
+  const fullLabel = full ? 'Tam ekrandan çık' : 'Tam ekran';
+
   function toggleControl() {
     send({ type: controlling ? 'release' : 'takeover' });
     if (controlling) {
@@ -264,7 +272,7 @@ export default function ScreenViewerModal({ computer, onClose }) {
           onClose={onClose}
         >
           <Button variant={controlling ? 'secondary' : 'primary'} disabled={!connected || !hasFrame} onClick={toggleControl}>{controlling ? 'Yönetimi bırak' : 'Yönetimi devral'}</Button>
-          <Button variant="secondary" iconOnly aria-label="Tam ekran" title="Tam ekran" onClick={() => shellRef.current?.requestFullscreen?.()}><Maximize {...ic} /></Button>
+          <Button variant="secondary" iconOnly aria-label={fullLabel} title={fullLabel} onClick={() => (full ? document.exitFullscreen() : shellRef.current?.requestFullscreen?.())}>{full ? <Minimize {...ic} /> : <Maximize {...ic} />}</Button>
         </ModalHead>
         <div className="scr" data-c={controlling || undefined}>
           <div

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useInView, useMotionValue, useReducedMotion, useTransform, type MotionValue, type Transition, type Variants } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./animated-counter.module.css";
@@ -69,7 +69,7 @@ export function DigitFaces({ position, base = 10 }: { position: MotionValue<numb
 
 type Wheel = { digit: number; target: number; revealed: boolean };
 
-function turn(position: MotionValue<number>, state: Wheel, { digit, direction, reduced, base = 10, delay = 0, transition }: DigitProps) {
+function turn(position: MotionValue<number>, state: Wheel, { digit, direction, reduced, base = 10, delay = 0, transition }: DigitProps, onComplete?: () => void) {
   if (state.digit === digit) {
     if (reduced && (position.isAnimating() || position.get() !== state.target)) position.jump(state.target);
     state.revealed = true;
@@ -78,7 +78,7 @@ function turn(position: MotionValue<number>, state: Wheel, { digit, direction, r
   state.target += direction < 0 && state.revealed ? -((state.digit - digit + base) % base) : (digit - state.digit + base) % base;
   state.digit = digit;
   if (reduced) position.jump(state.target);
-  else animate(position, state.target, state.revealed ? transition ?? motionTokens.spring.smooth : { ...reveal, delay });
+  else animate(position, state.target, { ...(state.revealed ? transition ?? motionTokens.spring.smooth : { ...reveal, delay }), onComplete });
   state.revealed = true;
 }
 
@@ -136,10 +136,15 @@ interface DigitProps {
 export function RollingDigit({ digit, direction, reduced, base = 10, armed = false, delay = 0, transition }: DigitProps) {
   const position = useMotionValue(armed ? 0 : digit);
   const wheel = useRef({ digit: armed ? 0 : digit, target: armed ? 0 : digit, revealed: !armed });
-  useEffect(() => {
-    if (!armed) turn(position, wheel.current, { digit, direction, reduced, base, delay, transition });
+  // WPOS: at rest a digit is plain text; the ten faces exist only while it turns, or every price mounts hundreds of nodes.
+  const [rolling, setRolling] = useState(armed);
+  useLayoutEffect(() => {
+    if (armed) return;
+    if (reduced) setRolling(false);
+    else if (wheel.current.digit !== digit) setRolling(true);
+    turn(position, wheel.current, { digit, direction, reduced, base, delay, transition }, () => setRolling(false));
   }, [armed, base, delay, digit, direction, position, reduced, transition]);
-  return <><span className={styles.sizer}>{digit}</span><DigitFaces position={position} base={base} /></>;
+  return <><span className={rolling ? styles.sizer : undefined}>{digit}</span>{rolling && <DigitFaces position={position} base={base} />}</>;
 }
 
 /** Inline readouts keep their own typography and formatting, including punctuation and units. */
