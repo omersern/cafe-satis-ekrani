@@ -1,27 +1,9 @@
 import { useEffect, useState } from 'react';
-import { listTableTimers, money, stopTableTimer } from '../../../lib/api';
-import { SaleModalOverlay } from '../ui/SaleModal';
+import { listTableTimers, stopTableTimer } from '../../../lib/api';
+import { elapsedSeconds, hms, hourMinute } from '../../../lib/sessionTime';
+import { Button, Modal, ModalHead, tl } from '../../ui/ui';
 
-function elapsedSeconds(timer, now) {
-  if (!timer?.startedAt) return 0;
-  const pausedNow = timer.pausedAt ? Math.max(0, (now - new Date(timer.pausedAt).getTime()) / 1000) : 0;
-  return Math.max(0, Math.floor((now - new Date(timer.startedAt).getTime()) / 1000 - Number(timer.pausedSeconds || 0) - pausedNow));
-}
-
-function hms(total) {
-  const seconds = Math.max(0, Math.floor(total));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = String(Math.floor((seconds % 3600) / 60)).padStart(2, '0');
-  const rest = String(seconds % 60).padStart(2, '0');
-  return hours ? `${hours}:${minutes}:${rest}` : `${minutes}:${rest}`;
-}
-
-function startTime(timer) {
-  const date = new Date(timer?.startedAt ?? timer?.started_at);
-  return Number.isNaN(date.getTime()) ? '—' : new Intl.DateTimeFormat('tr-TR', { hour: '2-digit', minute: '2-digit' }).format(date);
-}
-
-export default function TimerTableModal({ table, canStop = false, onClose, onChanged, onError }) {
+export default function TimerTableModal({ table, canStop = false, onClose, onChanged, onNotice, onError }) {
   const [timer, setTimer] = useState(table?.timer);
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
@@ -57,22 +39,35 @@ export default function TimerTableModal({ table, canStop = false, onClose, onCha
       if (!response?.status) throw new Error(response?.message || 'Masa durdurulamadı');
       await onChanged?.();
       const result = response.data;
-      if (result) onError?.(`${table.name}: ${result.minutes} dk · ${money(result.amount)} adisyona eklendi.`);
+      if (result) onNotice?.(`${table.name}, ${result.minutes} dakika, ${tl(result.amount)} adisyona eklendi.`);
       onClose();
     } catch (error) { onError?.(error?.message || 'İşlem başarısız'); }
     finally { setBusy(false); }
   };
 
+  const planned = Number(timer.plannedMinutes) || null;
+
   return (
-    <SaleModalOverlay onClose={busy ? undefined : onClose} className="max-w-xl">
-      <div className="compact-session-modal">
-        <div className="compact-modal-head"><div><h2>{table.name}</h2><p>{timer.tariffName || 'Süre sayaçlı masa'} · {startTime(timer)} başlangıç</p></div><button type="button" onClick={onClose} aria-label="Kapat">×</button></div>
-        <div className="compact-modal-body">
-          <div className="compact-metrics"><div><span>Geçen süre</span><strong>{hms(seconds)}</strong></div><div><span>Güncel tutar</span><strong>{money(timer.amount)}</strong></div></div>
-          {timer.plannedMinutes && <div className="compact-progress"><span style={{ width: `${Math.min(100, elapsedMinutes / Number(timer.plannedMinutes) * 100)}%` }} /><small>{elapsedMinutes} / {timer.plannedMinutes} dk</small></div>}
+    <Modal title={`${table.name} oturumu`} onClose={busy ? undefined : onClose}>
+      <ModalHead title={table.name} sub={`${timer.tariffName || 'Süreli masa'}, ${hourMinute(timer.startedAt ?? timer.started_at)} başladı`} onClose={busy ? undefined : onClose}>
+        <span className="st" data-g={timer.pausedAt ? undefined : ''}>{timer.pausedAt ? 'Duraklatıldı' : 'Oturum açık'}</span>
+      </ModalHead>
+      <div className="mb">
+        <div className="duo">
+          <div><small>Geçen süre</small><b className="num">{hms(seconds)}</b></div>
+          <div><small>Güncel tutar</small><b className="num">{tl(timer.amount)}</b></div>
         </div>
-        <div className="compact-modal-footer"><button type="button" className="be-button secondary" onClick={onClose} disabled={busy}>Kapat</button>{canStop && <button type="button" className="be-button danger" onClick={stop} disabled={busy}>{busy ? 'Durduruluyor…' : 'Masayı durdur'}</button>}</div>
+        {planned && (
+          <div className="prog">
+            <span className="bar2"><i style={{ transform: `scaleX(${Math.min(1, elapsedMinutes / planned)})` }} /></span>
+            <small className="num">{elapsedMinutes} / {planned} dk</small>
+          </div>
+        )}
       </div>
-    </SaleModalOverlay>
+      <footer className="mf">
+        <Button variant="secondary" size="lg" disabled={busy} onClick={onClose}>Kapat</Button>
+        {canStop && <Button variant="danger" size="lg" loading={busy} onClick={stop}>Süreyi durdur</Button>}
+      </footer>
+    </Modal>
   );
 }

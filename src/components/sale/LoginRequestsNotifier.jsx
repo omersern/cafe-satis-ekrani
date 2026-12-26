@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   listLoginRequests, approveLoginRequest, rejectLoginRequest, getSettings,
 } from '../../lib/api';
+import SaleToast from './ui/SaleToast';
 
 function durationLabel(mins) {
   if (mins == null) return 'Süresiz';
@@ -34,13 +35,14 @@ function playDing() {
   }
 }
 
-export function useLoginRequests({ onError, onApproved }) {
+function useRequests({ enabled, onError, onApproved }) {
   const [requests, setRequests] = useState([]);
   const [busyId, setBusyId] = useState(null);
   const soundOn = useRef(true);
   const seen = useRef(new Set());
 
   const refresh = useCallback(async () => {
+    if (!enabled) return;
     try {
       const res = await listLoginRequests();
       const list = res?.data || [];
@@ -52,7 +54,7 @@ export function useLoginRequests({ onError, onApproved }) {
     } catch {
       // sessiz — POS çalışmaya devam etsin
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     getSettings().then((res) => {
@@ -73,6 +75,7 @@ export function useLoginRequests({ onError, onApproved }) {
       if (!res?.status) throw new Error(res?.message || 'Onaylanamadı');
       onApproved?.(`${r.computerName || r.machineId} açıldı`);
       await refresh();
+      window.dispatchEvent(new Event('wpos:tables-refresh'));
     } catch (err) {
       onError?.(err?.message || 'Onaylanamadı');
     } finally {
@@ -85,6 +88,7 @@ export function useLoginRequests({ onError, onApproved }) {
     try {
       await rejectLoginRequest(r.id);
       await refresh();
+      window.dispatchEvent(new Event('wpos:tables-refresh'));
     } catch (err) {
       onError?.(err?.message || 'Reddedilemedi');
     } finally {
@@ -93,4 +97,24 @@ export function useLoginRequests({ onError, onApproved }) {
   };
 
   return { requests, busyId, approve: handleApprove, reject: handleReject, durationLabel };
+}
+
+const LoginRequestsContext = createContext({ requests: [], busyId: null, durationLabel });
+
+export const useLoginRequests = () => useContext(LoginRequestsContext);
+
+export function LoginRequestsProvider({ enabled, children }) {
+  const [toast, setToast] = useState(null);
+  const clearToast = useCallback(() => setToast(null), []);
+  const value = useRequests({
+    enabled,
+    onError: (text) => setToast({ text, tone: 'error' }),
+    onApproved: (text) => setToast({ text, tone: 'success' }),
+  });
+  return (
+    <LoginRequestsContext.Provider value={value}>
+      {children}
+      <SaleToast message={toast?.text} tone={toast?.tone} onDismiss={clearToast} />
+    </LoginRequestsContext.Provider>
+  );
 }

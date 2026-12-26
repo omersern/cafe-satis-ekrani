@@ -1,64 +1,65 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
-import DayEndModal from '../components/day/DayEndModal';
-import DayStartModal from '../components/day/DayStartModal';
-import { dayBtn } from '../components/day/DayModalShell';
+import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { Check } from 'lucide-react';
+import { Button, Loading, Top, mt, num, sm } from '../components/ui/ui';
 import { useAuth } from '../context/AuthContext';
+import useEscapeClose from '../hooks/useEscapeClose';
 import { endDay, getDayEndSummary, getDaySummary, startDay } from '../lib/api';
 import { PERMS } from '../lib/permissions';
 import { ROUTES } from '../lib/routes';
 
-function buildInitialStepValues(startSteps = [], endSteps = []) {
-  const values = {};
-  [...startSteps, ...endSteps].forEach((step) => {
-    values[step.id] = '';
-  });
-  return values;
+const CHECKLIST = ['Kasadaki parayı sayın', 'POS cihazının çalıştığına bakın', 'Yazıcı kâğıdını kontrol edin'];
+const stepName = (step) => step.friendly_name || step.name;
+/** "9.340,30" ve "9340.30" aynı tutar; sunucuya noktalı gider. */
+const toAmount = (text) => {
+  const value = String(text ?? '').trim();
+  return value.includes(',') ? value.replace(/\./g, '').replace(',', '.') : value;
+};
+const isAmount = (text) => /^\d+(\.\d*)?$/.test(toAmount(text));
+
+function Cash({ label, value, onChange, invalid, autoFocus }) {
+  return (
+    <label className="fld cash">
+      {label}
+      <span>
+        <input
+          inputMode="decimal"
+          autoComplete="off"
+          autoFocus={autoFocus}
+          placeholder="0,00"
+          value={value || ''}
+          aria-invalid={invalid && !isAmount(value) ? true : undefined}
+          onChange={(event) => onChange(event.target.value.replace(/[^\d.,]/g, ''))}
+        />
+        <i>₺</i>
+      </span>
+    </label>
+  );
 }
 
-/**
- * Gün işlemleri — doğrudan cloud /app/days/*
- */
+/** Gün başlatma, kasa sayımı ve gün sonu. */
 export default function Day() {
   const { can, isLoggedIn } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const canStart = can(PERMS.DAY_OPEN);
   const canEnd = can(PERMS.DAY_CLOSE);
-  const canViewSummary = canStart || canEnd || can(PERMS.VIEW_REPORTS);
-  const canAccessPage = canStart || canEnd || canViewSummary;
-  const redirectHint =
-    location.state?.reason === 'day_closed'
-      ? location.state?.message || 'Satış için önce günü başlatın.'
-      : '';
-
+  const canAccessPage = canStart || canEnd || can(PERMS.VIEW_REPORTS);
+  const redirectHint = location.state?.reason === 'day_closed'
+    ? location.state?.message || 'Satış için önce günü başlatın.'
+    : '';
 
   const [dayStarted, setDayStarted] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [pageError, setPageError] = useState('');
-
   const [startSteps, setStartSteps] = useState([]);
   const [endSteps, setEndSteps] = useState([]);
-  const [endStepsWithSystem, setEndStepsWithSystem] = useState([]);
-  const [stepValues, setStepValues] = useState({});
-  const [cashOnHand, setCashOnHand] = useState('');
-  const [cashWithdrawn, setCashWithdrawn] = useState('');
-  const [startNote, setStartNote] = useState('');
-  const [endNote, setEndNote] = useState('');
-
-  const [showStartModal, setShowStartModal] = useState(false);
-  const [showEndModal, setShowEndModal] = useState(false);
+  const [form, setForm] = useState(null); // null | start | end
+  const [values, setValues] = useState({}); // hesap no -> tutar; has, out: kasada olan, alınan; note
+  const [invalid, setInvalid] = useState(false);
   const [actionError, setActionError] = useState('');
-
-  useEffect(() => {
-    const handleWheel = () => {
-      if (document.activeElement?.type === 'number') {
-        document.activeElement.blur();
-      }
-    };
-    document.addEventListener('wheel', handleWheel);
-    return () => document.removeEventListener('wheel', handleWheel);
-  }, []);
 
   const loadSummary = useCallback(async () => {
     setLoading(true);
@@ -66,18 +67,13 @@ export default function Day() {
     try {
       const res = await getDaySummary();
       if (!res?.status) {
-        setPageError(
-          res?.message ||
-            'Gün özeti alınamadı. Online PIN, days yetkisi ve days tablosu gerekir.'
-        );
+        setPageError(res?.message || 'Gün özeti alınamadı. Yetkinizi ve internet bağlantınızı kontrol edin.');
         return;
       }
-
       const summary = res.data || {};
       setStartSteps(summary.start_steps || []);
       setEndSteps(summary.end_steps || []);
       setDayStarted(summary.current_day === 1 || summary.current_day === true);
-      setStepValues(buildInitialStepValues(summary.start_steps, summary.end_steps));
     } catch (error) {
       setPageError(error?.message || 'İnternet bağlantınızı kontrol edin.');
     } finally {
@@ -86,106 +82,72 @@ export default function Day() {
   }, []);
 
   useEffect(() => {
-    if (!isLoggedIn || !canAccessPage) return undefined;
-    loadSummary();
-    return undefined;
+    if (isLoggedIn && canAccessPage) loadSummary();
   }, [isLoggedIn, canAccessPage, loadSummary]);
 
-  const loadEndSummary = useCallback(async () => {
-    try {
-      const res = await getDayEndSummary();
-      if (res?.status) {
-        setEndStepsWithSystem(res.data?.end_steps || []);
-      } else {
-        setEndStepsWithSystem(endSteps);
+  const close = () => { setForm(null); setValues({}); setInvalid(false); setActionError(''); };
+  useEscapeClose(form && !isLoading ? close : undefined);
+
+  const open = async (kind) => {
+    close();
+    if (kind === 'end') {
+      setIsLoading(true);
+      try {
+        const res = await getDayEndSummary();
+        if (res?.status && res.data?.end_steps?.length) setEndSteps(res.data.end_steps);
+      } catch (error) {
+        console.error('[days/end-summary]', error);
+      } finally {
+        setIsLoading(false);
       }
-    } catch (error) {
-      console.error('[days/end-summary]', error);
-      setEndStepsWithSystem(endSteps);
     }
-  }, [endSteps]);
-
-  const handleStepChange = (stepId, value) => {
-    setStepValues((prev) => ({ ...prev, [stepId]: value }));
+    setForm(kind);
   };
 
-  const resetStartModal = () => {
-    setStepValues((prev) => {
-      const next = { ...prev };
-      startSteps.forEach((step) => {
-        next[step.id] = '';
-      });
+  const steps = form === 'start' ? startSteps : endSteps;
+  const cashStep = form === 'end' ? steps.find((step) => step.is_cash) : null;
+  const put = (key) => (value) => {
+    setInvalid(false);
+    setActionError('');
+    setValues((current) => {
+      const next = { ...current, [key]: value };
+      // Kasada kalan kendiliğinden hesaplanır, elle yazılınca dokunulmaz.
+      if (cashStep && key === cashStep.id) next.leftTouched = true;
+      if (cashStep && (key === 'has' || key === 'out') && !next.leftTouched && isAmount(next.has) && isAmount(next.out)) {
+        const left = Math.round((num(toAmount(next.has)) - num(toAmount(next.out))) * 100) / 100;
+        next[cashStep.id] = left >= 0 ? left.toFixed(2).replace('.', ',') : '';
+      }
       return next;
     });
-    setStartNote('');
-    setActionError('');
   };
 
-  const resetEndModal = () => {
-    setStepValues((prev) => {
-      const next = { ...prev };
-      endSteps.forEach((step) => {
-        next[step.id] = '';
-      });
-      return next;
-    });
-    setCashOnHand('');
-    setCashWithdrawn('');
-    setEndNote('');
-    setActionError('');
-  };
-
-  const canFinish = () => {
-    const steps = endStepsWithSystem.length ? endStepsWithSystem : endSteps;
-    const allStepsFilled = steps.every(
-      (step) => stepValues[step.id] && stepValues[step.id].toString().trim() !== ''
-    );
-    const cashStep = steps.find((step) => step.is_cash);
-    const cashOnHandFilled = !cashStep || (cashOnHand && cashOnHand.toString().trim() !== '');
-    const cashWithdrawnFilled = !cashStep || (cashWithdrawn && cashWithdrawn.toString().trim() !== '');
-    return allStepsFilled && cashOnHandFilled && cashWithdrawnFilled;
-  };
-
-  const openStartModal = () => {
-    if (!canStart) return;
-    setActionError('');
-    setShowStartModal(true);
-  };
-
-  const openEndModal = async () => {
-    if (!canEnd) return;
-    setActionError('');
-    await loadEndSummary();
-    setShowEndModal(true);
-  };
-
-  const handleStartDay = async () => {
-    const allFilled = startSteps.every(
-      (step) => stepValues[step.id] && stepValues[step.id].toString().trim() !== ''
-    );
-    if (!allFilled) {
-      setActionError('Lütfen tüm alanları doldurun.');
+  const submit = async (event) => {
+    event.preventDefault();
+    if (isLoading) return;
+    const required = [...steps.map((step) => step.id), ...(cashStep ? ['has', 'out'] : [])];
+    if (required.some((key) => !isAmount(values[key]))) {
+      setInvalid(true);
       return;
     }
-
     setIsLoading(true);
     setActionError('');
     try {
-      const res = await startDay({
-        step_values: Object.fromEntries(
-          startSteps.map((step) => [step.id, stepValues[step.id]])
-        ),
-        note: startNote,
-      });
-
+      const payload = {
+        step_values: Object.fromEntries(steps.map((step) => [step.id, toAmount(values[step.id])])),
+        note: values.note || '',
+      };
+      const res = form === 'start'
+        ? await startDay(payload)
+        : await endDay({ ...payload, cash_on_hand: toAmount(values.has), cash_withdrawn: toAmount(values.out) });
       if (!res?.status) {
-        setActionError(res?.message || 'Gün başlatılamadı.');
+        setActionError(res?.message || (form === 'start' ? 'Gün başlatılamadı.' : 'Gün bitirilemedi.'));
         return;
       }
-
-      setDayStarted(true);
-      setShowStartModal(false);
-      resetStartModal();
+      if (form === 'start' && can(PERMS.SELL_PRODUCTS)) {
+        navigate(ROUTES.sale);
+        return;
+      }
+      close();
       await loadSummary();
     } catch (error) {
       setActionError(error?.message || 'İnternet bağlantınızı kontrol edin.');
@@ -194,221 +156,80 @@ export default function Day() {
     }
   };
 
-  const handleEndDay = async () => {
-    const allFilled = endSteps.every(
-      (step) => stepValues[step.id] && stepValues[step.id].toString().trim() !== ''
-    );
-    const cashStep = endSteps.find((step) => step.is_cash);
-    const needsCashOnHand = cashStep && (!cashOnHand || cashOnHand.toString().trim() === '');
-    const needsCashWithdrawn = cashStep && (!cashWithdrawn || cashWithdrawn.toString().trim() === '');
+  if (!isLoggedIn || !canAccessPage) return <Navigate to={ROUTES.metro} replace />;
 
-    if (!allFilled || needsCashOnHand || needsCashWithdrawn) {
-      setActionError('Lütfen tüm alanları doldurun.');
-      return;
-    }
-
-    setIsLoading(true);
-    setActionError('');
-    try {
-      const res = await endDay({
-        step_values: Object.fromEntries(
-          endSteps.map((step) => [step.id, stepValues[step.id]])
-        ),
-        cash_on_hand: cashOnHand,
-        cash_withdrawn: cashWithdrawn,
-        note: endNote,
-      });
-
-      if (!res?.status) {
-        setActionError(res?.message || 'Gün bitirilirken bir hata oluştu.');
-        return;
-      }
-
-      setDayStarted(false);
-      setShowEndModal(false);
-      resetEndModal();
-      await loadSummary();
-    } catch (error) {
-      setActionError(error?.message || 'İnternet bağlantınızı kontrol edin.');
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  if (!isLoggedIn) {
-    return <Navigate to={ROUTES.metro} replace />;
-  }
-
-  if (!canAccessPage) {
-    return <Navigate to={ROUTES.metro} replace />;
-  }
-
+  const allowed = dayStarted ? canEnd : canStart;
   return (
-    <div className="metro-shell metro-win11-shell day-win11-shell flex min-h-0 flex-1 flex-col">
-      <main className="win11-metro-main metro-scroll flex-1 overflow-y-auto">
-        <div className="win11-metro-inner">
-          {loading ? (
-            <div className="flex min-h-[320px] items-center justify-center">
-              <div className="win11-metro-loading-ring win11-metro-loading-ring-sm" />
-            </div>
-          ) : (
-            <div className="space-y-5">
-              {(redirectHint || pageError) && (
-                <div className="win11-metro-banner win11-metro-banner-warn">
-                  <svg
-                    className="h-5 w-5 shrink-0"
-                    fill="none"
-                    stroke="currentColor"
-                    viewBox="0 0 24 24"
-                    aria-hidden
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
-                    />
-                  </svg>
-                  <p>{pageError || redirectHint}</p>
-                </div>
-              )}
-
-              {(canStart || canEnd || canViewSummary) && (
-                <section
-                  className={`win11-metro-card day-win11-status ${
-                    dayStarted ? 'is-open' : 'is-closed'
-                  }`}
-                >
-                  <div className="day-win11-status-inner">
-                    <div className="flex min-w-0 items-start gap-4">
-                      <div
-                        className={`day-win11-status-icon ${dayStarted ? 'is-open' : 'is-closed'}`}
-                      >
-                        {dayStarted ? (
-                          <svg
-                            className="h-6 w-6"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                            aria-hidden
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"
-                            />
-                          </svg>
-                        ) : (
-                          <svg
-                            className="h-6 w-6"
-                            fill="none"
-                            stroke="currentColor"
-                            viewBox="0 0 24 24"
-                            aria-hidden
-                          >
-                            <path
-                              strokeLinecap="round"
-                              strokeLinejoin="round"
-                              strokeWidth={2}
-                              d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
-                            />
-                          </svg>
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <h2
-                          className={`day-win11-status-title ${
-                            dayStarted ? 'is-open' : 'is-closed'
-                          }`}
-                        >
-                          {dayStarted ? 'Gün devam ediyor' : 'Gün başlatılmadı'}
-                        </h2>
-                        <p className="day-win11-status-desc">
-                          {dayStarted
-                            ? 'Satış işlemleri aktif. Günü sonlandırmak için bitir butonuna tıklayın.'
-                            : 'Satış yapabilmek için günü başlatmanız gerekiyor.'}
-                        </p>
-                      </div>
-                    </div>
-
-                    {(canStart || canEnd) && (
-                      <div className="day-win11-status-actions">
-                        {canStart && (
-                          <button
-                            type="button"
-                            onClick={openStartModal}
-                            disabled={dayStarted}
-                            className={dayBtn.success}
-                          >
-                            Günü başlat
-                          </button>
-                        )}
-                        {canEnd && (
-                          <button
-                            type="button"
-                            onClick={openEndModal}
-                            disabled={!dayStarted}
-                            className={dayBtn.danger}
-                          >
-                            Günü bitir
-                          </button>
-                        )}
-                      </div>
-                    )}
+    <main className="main">
+      <Top title="Gün işlemleri" />
+      <div className="scroll narrow">
+        {pageError && <p className="err" role="alert"><span>{pageError}</span><Button variant="secondary" size="sm" onClick={loadSummary}>Tekrar dene</Button></p>}
+        {!pageError && redirectHint && !dayStarted && <p className="hint warn" role="status">{redirectHint}</p>}
+        {loading ? <Loading /> : !pageError && (
+          <section className="dayc">
+            <span className="st" data-o={dayStarted ? '' : undefined}>{dayStarted ? 'Gün açık' : 'Gün kapalı'}</span>
+            <h2>{dayStarted ? 'Gün devam ediyor' : 'Gün başlatılmadı'}</h2>
+            {!form && <p className="soft">{dayStarted ? 'Satış yapılabilir. Kasayı sayıp günü bitirebilirsiniz.' : 'Satış yapabilmek için önce günü başlatın.'}</p>}
+            {!form && (allowed ? (
+              <div className="act">
+                {dayStarted
+                  ? <Button size="lg" variant="danger" loading={isLoading} onClick={() => open('end')}>Günü bitir</Button>
+                  : <Button size="lg" onClick={() => open('start')}>Günü başlat</Button>}
+              </div>
+            ) : <p className="soft">{dayStarted ? 'Günü bitirme' : 'Günü başlatma'} yetkiniz yok.</p>)}
+          </section>
+        )}
+        <AnimatePresence initial={false}>
+          {form && !loading && (
+            <motion.form
+              key={form}
+              className="dform"
+              noValidate
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: mt.duration.exit } }}
+              transition={mt.spring.smooth}
+              onSubmit={submit}
+            >
+              <h2>{form === 'start' ? 'Kasa başlangıcı' : 'Gün sonu sayımı'}</h2>
+              {form === 'start' && (
+                <>
+                  <div className="three">
+                    {steps.map((step, index) => <Cash key={step.id} autoFocus={!index} label={`${stepName(step)}${step.is_cash ? ', kasada kalan' : ''}`} value={values[step.id]} onChange={put(step.id)} invalid={invalid} />)}
                   </div>
-                </section>
+                  {!steps.length && <p className="soft">Sayılacak hesap yok. Yönetim panelinde ödeme yöntemlerinden gün başı sayımını açabilirsiniz.</p>}
+                  <ul className="chk">{CHECKLIST.map((text) => <li key={text}><Check {...sm} />{text}</li>)}</ul>
+                </>
               )}
-
-            </div>
+              {form === 'end' && !steps.length && <p className="soft">Sayım yapılacak ödeme yöntemi bulunmuyor.</p>}
+              {cashStep && (
+                <fieldset>
+                  <legend>{stepName(cashStep)}</legend>
+                  <div className="three">
+                    <Cash autoFocus label="Kasada olan" value={values.has} onChange={put('has')} invalid={invalid} />
+                    <Cash label="Kasadan alınan" value={values.out} onChange={put('out')} invalid={invalid} />
+                    <Cash label="Kasada kalan" value={values[cashStep.id]} onChange={put(cashStep.id)} invalid={invalid} />
+                  </div>
+                </fieldset>
+              )}
+              {form === 'end' && steps.some((step) => step !== cashStep) && (
+                <fieldset>
+                  <legend>{cashStep ? 'Diğer ödemeler' : 'Ödemeler'}</legend>
+                  <div className="three">
+                    {steps.filter((step) => step !== cashStep).map((step) => <Cash key={step.id} label={stepName(step)} value={values[step.id]} onChange={put(step.id)} invalid={invalid} />)}
+                  </div>
+                </fieldset>
+              )}
+              <label className="fld">Not, isteğe bağlı<textarea rows={2} value={values.note || ''} onChange={(event) => put('note')(event.target.value)} /></label>
+              {(invalid || actionError) && <p className="err" role="alert">{invalid ? 'Boş kalan tutarları yazın. Yoksa 0 girin.' : actionError}</p>}
+              <div className="act">
+                <Button variant="secondary" size="lg" disabled={isLoading} onClick={close}>Vazgeç</Button>
+                <Button size="lg" type="submit" loading={isLoading} variant={form === 'end' ? 'danger' : 'primary'}>{form === 'start' ? 'Günü başlat' : 'Günü bitir'}</Button>
+              </div>
+            </motion.form>
           )}
-        </div>
-      </main>
-
-      {actionError && (showStartModal || showEndModal) && (
-        <div className="day-win11-toast" role="alert">
-          {actionError}
-        </div>
-      )}
-
-      {showStartModal && canStart && (
-        <DayStartModal
-          startSteps={startSteps}
-          stepValues={stepValues}
-          startNote={startNote}
-          isLoading={isLoading}
-          onStepChange={handleStepChange}
-          onNoteChange={setStartNote}
-          onClose={() => {
-            setShowStartModal(false);
-            resetStartModal();
-          }}
-          onSubmit={handleStartDay}
-        />
-      )}
-
-      {showEndModal && canEnd && (
-        <DayEndModal
-          endSteps={endSteps}
-          endStepsWithSystem={endStepsWithSystem}
-          stepValues={stepValues}
-          cashOnHand={cashOnHand}
-          cashWithdrawn={cashWithdrawn}
-          endNote={endNote}
-          isLoading={isLoading}
-          canFinish={canFinish}
-          onStepChange={handleStepChange}
-          onCashOnHandChange={setCashOnHand}
-          onCashWithdrawnChange={setCashWithdrawn}
-          onNoteChange={setEndNote}
-          onClose={() => {
-            setShowEndModal(false);
-            resetEndModal();
-          }}
-          onSubmit={handleEndDay}
-        />
-      )}
-
-    </div>
+        </AnimatePresence>
+      </div>
+    </main>
   );
 }

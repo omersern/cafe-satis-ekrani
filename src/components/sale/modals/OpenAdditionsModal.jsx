@@ -1,19 +1,15 @@
 import { useEffect, useState } from 'react';
+import { ChevronRight, Pencil, Plus } from 'lucide-react';
+import { SearchField } from '@/components/arc/search-field/search-field';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { saleApi } from '../../../lib/saleApi';
-import { formatAdditionId } from '../../../lib/additionFormat';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from '../ui/SaleModal';
+import { Button, Head, Loading, low, sm } from '../../ui/ui';
 
-function formatPrice(value) {
-  return new Intl.NumberFormat('tr-TR', {
-    style: 'currency',
-    currency: 'TRY',
-    minimumFractionDigits: 2,
-  }).format(value || 0);
-}
-
-export default function OpenAdditionsModal({ onClose, onSelectAddition }) {
+export default function OpenAdditionsModal({ onClose, onSelectAddition, onCreate, onEdit }) {
   const [additions, setAdditions] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [query, setQuery] = useState('');
+  useEscapeClose(onClose);
 
   useEffect(() => {
     let active = true;
@@ -36,56 +32,40 @@ export default function OpenAdditionsModal({ onClose, onSelectAddition }) {
   }, []);
 
   const handleSelect = async (addition) => {
-    await window.env.removeKey('is_edit_mode');
-    await window.env.addKey('addition_id', addition.id);
-    onSelectAddition(addition.id);
     onClose();
+    await onSelectAddition(addition.id);
   };
 
+  const nameOf = (addition) => addition.name || (addition.table_id > 0 ? 'Masa' : 'Hızlı satış');
+  const shown = additions.filter((addition) => low(`${nameOf(addition)} ${addition.id}`).includes(low(query.trim())));
+
+
   return (
-    <SaleModalOverlay onClose={onClose} className="max-w-md">
-      <SaleModalHeader title="Açık adisyonlar" subtitle="Devam etmek için seçin" onClose={onClose} />
-      <SaleModalBody>
-        {isLoading ? (
-          <div className="flex flex-col items-center py-10">
-            <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/10 border-t-blue-500" />
-            <p className="mt-3 text-sm text-slate-500">Yükleniyor…</p>
-          </div>
-        ) : additions.length > 0 ? (
-          <div className="space-y-2">
-            {additions.map((addition) => (
-              <button
-                key={addition.id}
-                type="button"
-                onClick={() => handleSelect(addition)}
-                className="w-full rounded-2xl border border-white/[0.06] bg-white/[0.03] p-5 text-left transition-colors hover:bg-white/[0.06] active:scale-[0.99] touch-manipulation select-none min-h-[72px]"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <p className="font-semibold text-white">
-                        {`Adisyon #${formatAdditionId(addition.id)}`}
-                      </p>
-                    </div>
-                    {addition.name && (
-                      <p className="truncate text-sm text-slate-500">{addition.name}</p>
-                    )}
-                  </div>
-                  <div className="shrink-0 text-right text-xs text-slate-500">
-                    <p>{addition.date}</p>
-                    <p>{addition.time}</p>
-                  </div>
-                </div>
-              </button>
-            ))}
-          </div>
-        ) : (
-          <p className="py-10 text-center text-slate-500">Açık adisyon bulunmuyor.</p>
+    <>
+      <Head title="Açık adisyonlar" sub={isLoading ? undefined : `${additions.length} adisyon`} back={onClose} />
+      <div className="pb">
+        {isLoading ? <Loading /> : (
+          <>
+            <SearchField label="Ad ya da numara" placeholder="Ad ya da numara ara" value={query} onValueChange={setQuery} autoComplete="off" />
+            <div className="list">
+              {shown.map((addition) => (
+                <button key={addition.id} type="button" className="row" onClick={() => handleSelect(addition)}>
+                  <span><b>{nameOf(addition)}</b><small>Adisyon {addition.id}, {[addition.date, addition.time].filter(Boolean).join(' ')}</small></span>
+                  <i className="grow" />
+                  <ChevronRight {...sm} />
+                </button>
+              ))}
+              {!shown.length && <p className="soft pad">{query ? `“${query}” bulunamadı.` : 'Açık adisyon bulunmuyor.'}</p>}
+            </div>
+          </>
         )}
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onClose} className={saleBtn.ghost}>Kapat</button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+      </div>
+      <footer className="pf">
+        <div className="two">
+          <Button variant="secondary" size="lg" onClick={onEdit}><Pencil {...sm} />Kapalıyı düzenle</Button>
+          <Button variant="secondary" size="lg" onClick={onCreate}><Plus {...sm} />Yeni adisyon</Button>
+        </div>
+      </footer>
+    </>
   );
 }

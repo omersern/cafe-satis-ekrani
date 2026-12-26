@@ -5,45 +5,16 @@ export const HOUR_START = 8;
 export const HOUR_END = 24;
 export const HOUR_HEIGHT_PX = 56;
 
-export const STATUS_CONFIG = {
-  pending: {
-    label: 'Bekliyor',
-    surface: 'bg-amber-500/15 text-amber-200 border-amber-500/25',
-    dot: 'bg-amber-400',
-    ring: 'ring-amber-500/30',
-    pill: 'bg-amber-500/15 text-amber-300 ring-amber-500/25',
-  },
-  confirmed: {
-    label: 'Onaylandı',
-    surface: 'bg-blue-500/15 text-blue-200 border-blue-500/25',
-    dot: 'bg-blue-400',
-    ring: 'ring-blue-500/30',
-    pill: 'bg-blue-500/15 text-blue-300 ring-blue-500/25',
-  },
-  completed: {
-    label: 'Tamamlandı',
-    surface: 'bg-slate-500/15 text-slate-200 border-slate-500/25',
-    dot: 'bg-slate-400',
-    ring: 'ring-slate-500/30',
-    pill: 'bg-slate-500/15 text-slate-300 ring-slate-500/25',
-  },
-  cancelled: {
-    label: 'İptal',
-    surface: 'bg-rose-500/15 text-rose-200 border-rose-500/25',
-    dot: 'bg-rose-400',
-    ring: 'ring-rose-500/30',
-    pill: 'bg-rose-500/15 text-rose-300 ring-rose-500/25',
-  },
-  no_show: {
-    label: 'Gelmedi',
-    surface: 'bg-orange-500/15 text-orange-200 border-orange-500/25',
-    dot: 'bg-orange-400',
-    ring: 'ring-orange-500/30',
-    pill: 'bg-orange-500/15 text-orange-300 ring-orange-500/25',
-  },
+/** Renkler stil dosyasında: [data-rs=durum] */
+export const STATUS_LABELS = {
+  pending: 'Bekliyor',
+  confirmed: 'Onaylandı',
+  completed: 'Tamamlandı',
+  cancelled: 'İptal',
+  no_show: 'Gelmedi',
 };
 
-export const STATUS_ORDER = ['pending', 'confirmed', 'completed', 'cancelled', 'no_show'];
+export const STATUS_ORDER = Object.keys(STATUS_LABELS);
 export const WEEKDAYS = ['Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt', 'Paz'];
 
 export async function reservationApi(path, options = {}) {

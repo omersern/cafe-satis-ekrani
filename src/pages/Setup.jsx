@@ -1,12 +1,12 @@
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Button } from '../components/ui/ui';
 import { ROUTES } from '../lib/routes';
 import { cloudFetch, saveCloudPairing } from '../lib/cloudClient';
 
 /**
- * Cihaz eşleştirme — posv2-tauri Setup ile aynı akış.
- * Cloud API adresi build ortamındaki VITE_API_URL üzerinden gelir.
- * İşletme kimliği + cihaz kimliği → cloud WebSocket pair → Splash
+ * Cihaz eşleştirme. Bulut adresi build ortamındaki VITE_API_URL üzerinden gelir.
+ * İşletme kimliği + cihaz kimliği eşleşince açılış ekranına geçilir.
  */
 export default function Setup() {
   const navigate = useNavigate();
@@ -14,13 +14,15 @@ export default function Setup() {
   const [deviceId, setDeviceId] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const bizRef = useRef(null);
-  const devRef = useRef(null);
 
-  async function handleSubmit() {
+  async function handleSubmit(event) {
+    event.preventDefault();
     if (loading) return;
-    if (!businessId.trim() || !deviceId.trim()) {
-      setError('Lütfen işletme kimliği ve cihaz kimliğini doldurun.');
+    // Enter boş kalan alana götürür
+    const empty = [['businessId', businessId], ['deviceId', deviceId]].find(([, value]) => !value.trim());
+    if (empty) {
+      if (document.activeElement?.id === empty[0]) setError('İşletme kimliğini ve cihaz kimliğini yazın.');
+      event.currentTarget.elements[empty[0]].focus();
       return;
     }
 
@@ -46,123 +48,24 @@ export default function Setup() {
     }
   }
 
-  function handleKeyDown(e) {
-    if (e.key !== 'Enter') return;
-    if (!businessId.trim()) {
-      bizRef.current?.focus();
-      return;
-    }
-    if (!deviceId.trim()) {
-      devRef.current?.focus();
-      return;
-    }
-    handleSubmit();
-  }
-
+  const field = (id, label, value, set) => (
+    <label className="fld">
+      {label}
+      <input id={id} value={value} disabled={loading} autoComplete="off" autoCapitalize="none" spellCheck={false} autoFocus={id === 'businessId'} onChange={(event) => { set(event.target.value); setError(''); }} />
+    </label>
+  );
   return (
-    <div className="cafe-setup-page fixed inset-0 flex items-center justify-center bg-slate-950 p-0">
-      <div className="cafe-setup-card cafe-fade-in h-full w-full max-w-none rounded-none shadow-none">
-        <div className="cafe-setup-card-bg" />
-        <div className="pointer-events-none absolute -right-24 -top-24 h-80 w-80 rounded-full bg-blue-500/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 -left-24 h-80 w-80 rounded-full bg-cyan-400/10 blur-3xl" />
-
-        <div className="relative z-10 h-full w-full p-5 md:p-6">
-          <div className="flex items-center justify-between rounded-xl border border-slate-700/50 bg-slate-900/60 px-4 py-2 shadow-lg backdrop-blur-sm">
-            <div className="flex items-center gap-3">
-              <span className="inline-flex h-2.5 w-2.5 rounded-full bg-emerald-400/90 shadow-[0_0_10px] shadow-emerald-400/60" />
-              <h1 className="text-sm font-semibold tracking-wide text-white md:text-base">
-                CİHAZ EŞLEŞTİRME
-              </h1>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="hidden text-[10px] text-slate-300/80 sm:inline md:text-xs">
-                Webbek Cafe
-              </span>
-            </div>
-          </div>
-
-          <div>
-          <p className="mt-3 text-[11px] leading-snug text-slate-200/90 md:text-xs">
-            <>
-              Bu cihazın sistemde tanınmadığını tespit ettik. POSM → Ayarlar → Cihazlar ekranından
-              <span className="mx-1 font-semibold text-slate-50">İşletme Kimliği</span>
-              ve <span className="mx-1 font-semibold text-slate-50">Cihaz Kimliği</span> bilgilerini alıp aşağıya girin.
-            </>
-          </p>
-
-          <div className="mt-4 grid grid-cols-1 gap-3 md:gap-4">
-            <>
-            <div>
-              <label
-                htmlFor="businessId"
-                className="mb-1.5 block text-[11px] font-medium text-slate-200 md:text-xs"
-              >
-                İşletme Kimliği
-              </label>
-              <input
-                ref={bizRef}
-                id="businessId"
-                type="text"
-                value={businessId}
-                onChange={(e) => setBusinessId(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="w-full rounded-lg border border-slate-600/70 bg-slate-800/70 px-3 py-2 text-sm text-white placeholder-slate-400 outline-none focus:border-transparent focus:ring-2 focus:ring-blue-500/70"
-                placeholder="İşletme kimliğinizi girin"
-                autoComplete="off"
-                autoFocus
-              />
-            </div>
-            <div>
-              <label
-                htmlFor="deviceId"
-                className="mb-1.5 block text-[11px] font-medium text-slate-200 md:text-xs"
-              >
-                Cihaz Kimliği
-              </label>
-              <input
-                ref={devRef}
-                id="deviceId"
-                type="text"
-                value={deviceId}
-                onChange={(e) => setDeviceId(e.target.value)}
-                onKeyDown={handleKeyDown}
-                className="w-full rounded-lg border border-slate-600/70 bg-slate-800/70 px-3 py-2 text-sm text-white placeholder-slate-400 outline-none focus:border-transparent focus:ring-2 focus:ring-blue-500/70"
-                placeholder="Cihaz kimliğinizi girin"
-                autoComplete="off"
-              />
-            </div>
-            </>
-
-            {error && (
-              <p className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-                {error}
-              </p>
-            )}
-
-            <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-              <p className="text-[10px] text-slate-300/80 md:text-[11px]">
-                Cihaz bulut hesabınızla eşleştirilir. Katalog verileri buluttan yüklenir.
-              </p>
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={loading}
-                className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-lg shadow-blue-500/20 ring-1 ring-inset ring-blue-400/30 hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-400/60 disabled:cursor-not-allowed disabled:opacity-70 md:text-sm"
-              >
-                {loading ? (
-                  <>
-                    <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/80 border-t-transparent" />
-                    <span>Lütfen bekleyin…</span>
-                  </>
-                ) : (
-                  <span>Kontrol Et</span>
-                )}
-              </button>
-            </div>
-          </div>
-          </div>
-        </div>
-      </div>
-    </div>
+    <main className="boot">
+      <form className="boot-in" noValidate onSubmit={handleSubmit}>
+        <img src="./simge.svg" alt="" />
+        <h1>Bu cihazı eşleştirin</h1>
+        <p className="soft">Yönetim panelinde Ayarlar, Cihazlar ekranındaki işletme kimliğini ve cihaz kimliğini yazın.</p>
+        {field('businessId', 'İşletme kimliği', businessId, setBusinessId)}
+        {field('deviceId', 'Cihaz kimliği', deviceId, setDeviceId)}
+        {error && <p className="err" role="alert">{error}</p>}
+        <Button size="lg" type="submit" loading={loading}>Cihazı eşleştir</Button>
+        <small>Ürünler, masalar ve tarifeler eşleşince buluttan yüklenir.</small>
+      </form>
+    </main>
   );
 }

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
-import { listTariffs, money, startTableTimer } from '../../../lib/api';
-import { SaleModalOverlay } from '../ui/SaleModal';
+import useEscapeClose from '../../../hooks/useEscapeClose';
+import { listTariffs, startTableTimer } from '../../../lib/api';
+import { Button, Head, Loading, Opt, tl } from '../../ui/ui';
 
 const DURATIONS = [
-  { label: '30 dakika', short: '30 dk', value: 30 },
-  { label: '1 saat', short: '60 dk', value: 60 },
-  { label: '2 saat', short: '120 dk', value: 120 },
-  { label: 'Sınırsız', short: 'Süre sınırı yok', value: null },
+  { label: 'Sınırsız', value: null },
+  { label: '30 dk', value: 30 },
+  { label: '1 saat', value: 60 },
+  { label: '2 saat', value: 120 },
 ];
 
 function nowHHMM() {
@@ -22,12 +23,17 @@ function timeToIso(value) {
   return date.getTime() > Date.now() ? new Date().toISOString() : date.toISOString();
 }
 
-export default function StartTableModal({ tableId, tableName, isPc = false, deviceType, onClose, onStarted, onError }) {
+export default function StartTableModal({
+  tableId, tableName, isPc = false, deviceType, additionId = null, request, requestLabel, requestBusy, onApprove, onReject, onClose, onStarted, onSkip, onError,
+}) {
   const [tariffs, setTariffs] = useState([]);
   const [tariffId, setTariffId] = useState('');
   const [startTime, setStartTime] = useState(nowHHMM());
   const [minutes, setMinutes] = useState(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  // Masa seçilince açılan panelde Escape yok; yanlışlıkla masadan çıkılmasın.
+  useEscapeClose(busy || onSkip ? undefined : onClose);
 
   useEffect(() => {
     if (isPc) setMinutes(null);
@@ -42,7 +48,8 @@ export default function StartTableModal({ tableId, tableName, isPc = false, devi
         setTariffs(list);
         setTariffId(String(list.find((item) => item.isDefault)?.id || list[0]?.id || ''));
       })
-      .catch(() => onError?.('Tarifeler yüklenemedi.'));
+      .catch(() => onError?.('Tarifeler yüklenemedi.'))
+      .finally(() => active && setLoading(false));
     return () => { active = false; };
   }, [deviceType, onError]);
 
@@ -64,26 +71,47 @@ export default function StartTableModal({ tableId, tableName, isPc = false, devi
     }
   };
 
+  const tariff = tariffs.find((item) => String(item.id) === String(tariffId));
+
   return (
-    <SaleModalOverlay onClose={busy ? undefined : onClose} className="max-w-xl">
-      <form className="compact-session-modal" onSubmit={(event) => { event.preventDefault(); if (!busy) handleStart(); }}>
-        <div className="compact-modal-head"><div><h2>{tableName || 'Masa'} aç</h2><p>Tarife ve başlangıç bilgileri</p></div><button type="button" onClick={onClose} aria-label="Kapat">×</button></div>
-        <div className="compact-modal-body">
-          <div className="compact-form-row">
-            <label><span>Başlangıç</span><input type="time" value={startTime} onChange={(event) => setStartTime(event.target.value)} /></label>
-          </div>
-          <fieldset className="compact-tariffs">
-            <legend>Tarife</legend>
-            <div>{tariffs.map((tariff) => {
-              const selected = String(tariffId) === String(tariff.id);
-              return <label key={tariff.id} className={selected ? 'is-active' : ''}><input type="radio" name="table-tariff" checked={selected} onChange={() => setTariffId(String(tariff.id))} /><i aria-hidden="true" /><span>{tariff.name}</span><strong>{money(tariff.hourlyRate)}/saat</strong></label>;
-            })}</div>
+    <form className="pane-form" onSubmit={(event) => { event.preventDefault(); if (!busy) handleStart(); }}>
+      <Head title={tableName || 'Masa'} sub={request ? `Müşteri giriş istiyor, ${requestLabel}` : additionId ? `Adisyon ${additionId}, süre başlatılacak` : 'Boş masa'} back={onSkip ? undefined : onClose} close={onSkip ? onClose : undefined} />
+      <div className="pb">
+        {isPc && (
+          <fieldset disabled={busy}>
+            <legend>Süre</legend>
+            <div className="opts four">
+              {DURATIONS.map((option) => <Opt key={option.label} on={minutes === option.value} onClick={() => setMinutes(option.value)}>{option.label}</Opt>)}
+            </div>
           </fieldset>
-          {isPc && <fieldset className="compact-duration"><legend>Süre</legend><div>{DURATIONS.map((option) => <button key={option.label} type="button" className={minutes === option.value ? 'is-active' : ''} aria-pressed={minutes === option.value} onClick={() => setMinutes(option.value)}>{option.label}</button>)}</div></fieldset>}
-          {!tariffs.length && <p className="compact-error">Bu servis tipi için tarife bulunamadı.</p>}
-        </div>
-        <div className="compact-modal-footer"><button type="button" className="be-button secondary" onClick={onClose} disabled={busy}>Vazgeç</button><button type="submit" className="be-button primary" disabled={busy || !tariffId}>{busy ? 'Açılıyor…' : 'Masayı aç'}</button></div>
-      </form>
-    </SaleModalOverlay>
+        )}
+        <fieldset disabled={busy}>
+          <legend>Tarife</legend>
+          {loading ? <Loading /> : (
+            <div className="opts">
+              {tariffs.map((item) => (
+                <Opt key={item.id} on={String(tariffId) === String(item.id)} onClick={() => setTariffId(String(item.id))}>
+                  <span>{item.name}</span>
+                  <span className="num soft">{tl(item.hourlyRate)} / saat</span>
+                </Opt>
+              ))}
+            </div>
+          )}
+          {!loading && !tariffs.length && <p className="err">Bu servis tipi için tarife bulunamadı.</p>}
+        </fieldset>
+        <label className="fld row2"><span>Başlangıç saati</span><input type="time" value={startTime} disabled={busy} onChange={(event) => setStartTime(event.target.value)} /></label>
+      </div>
+      <footer className="pf">
+        {isPc && minutes > 0 && tariff && <div className="kv"><span>{DURATIONS.find((option) => option.value === minutes).label} için yaklaşık</span><span className="num">{tl(Number(tariff.hourlyRate) * minutes / 60)}</span></div>}
+        {request && (
+          <div className="two">
+            <Button variant="secondary" size="lg" disabled={requestBusy} onClick={onReject}>Reddet</Button>
+            <Button size="lg" loading={requestBusy} onClick={onApprove}>İsteği onayla</Button>
+          </div>
+        )}
+        <Button size="lg" type="submit" variant={request ? 'secondary' : 'primary'} loading={busy} disabled={!tariffId}>{request ? 'Bu ayarlarla aç' : 'Masayı aç'}</Button>
+        {onSkip && <Button variant="ghost" disabled={busy} onClick={onSkip}>Süre başlatmadan ürün ekle</Button>}
+      </footer>
+    </form>
   );
 }

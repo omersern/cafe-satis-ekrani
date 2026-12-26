@@ -1,17 +1,24 @@
 import { useEffect, useState } from 'react';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { saleApi } from '../../../lib/saleApi';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from '../ui/SaleModal';
+import { Button, Head } from '../../ui/ui';
 
 export default function AddCustomerModal({
   onClose,
   additionId,
   onCustomerAdded,
   initialSearchTerm,
-  onError,
   onSuccess,
 }) {
   const [formData, setFormData] = useState({ name: '', surname: '', phone_number: '', email_address: '' });
   const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState('');
+  useEscapeClose(loading ? undefined : onClose);
+  const change = (field) => (event) => {
+    const { value } = event.target;
+    setProblem('');
+    setFormData((prev) => ({ ...prev, [field]: field === 'phone_number' ? value.replace(/\D/g, '') : value }));
+  };
 
   useEffect(() => {
     if (!initialSearchTerm) return;
@@ -35,9 +42,11 @@ export default function AddCustomerModal({
     }
   }, [initialSearchTerm]);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (loading) return;
     if (!formData.name.trim() || !formData.surname.trim()) {
-      onError?.('Ad ve soyad zorunludur.');
+      setProblem('Ad ve soyad yazın.');
       return;
     }
     setLoading(true);
@@ -59,63 +68,32 @@ export default function AddCustomerModal({
       onCustomerAdded();
       onClose();
     } catch (error) {
-      onError?.(error.message);
+      setProblem(error.message);
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <SaleModalOverlay onClose={onClose} className="max-w-lg">
-      <SaleModalHeader title="Yeni müşteri" subtitle="Müşteri bilgilerini girin" onClose={onClose} />
-      <SaleModalBody className="space-y-4">
-        {['name', 'surname'].map((field) => (
-          <div key={field}>
-            <label className="text-sm font-medium text-slate-400">
-              {field === 'name' ? 'Ad *' : 'Soyad *'}
-            </label>
-            <input
-              type="text"
-              value={formData[field]}
-              onChange={(e) => setFormData((p) => ({ ...p, [field]: e.target.value }))}
-              className={`${saleBtn.input} mt-2`}
-            />
-          </div>
-        ))}
-        <div>
-          <label className="text-sm font-medium text-slate-400">Telefon</label>
-          <input
-            type="text"
-            maxLength={10}
-            placeholder="5xxxxxxxxx"
-            value={formData.phone_number}
-            onChange={(e) => setFormData((p) => ({ ...p, phone_number: e.target.value.replace(/\D/g, '') }))}
-            className={`${saleBtn.input} mt-2`}
-          />
-        </div>
-        <div>
-          <label className="text-sm font-medium text-slate-400">E-posta</label>
-          <input
-            type="email"
-            value={formData.email_address}
-            onChange={(e) => setFormData((p) => ({ ...p, email_address: e.target.value }))}
-            className={`${saleBtn.input} mt-2`}
-          />
-        </div>
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onClose} className={saleBtn.ghost}>İptal</button>
-        <button type="button" onClick={handleSubmit} disabled={loading} className={saleBtn.primary}>
-          {loading ? 'Kaydediliyor…' : 'Kaydet'}
-        </button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+    <form className="pane-form" onSubmit={handleSubmit} noValidate>
+      <Head title="Yeni müşteri" back={onClose} />
+      <div className="pb">
+        <label className="fld">Ad<input autoFocus value={formData.name} autoComplete="off" onChange={change('name')} /></label>
+        <label className="fld">Soyad<input value={formData.surname} autoComplete="off" onChange={change('surname')} /></label>
+        <label className="fld">Telefon, isteğe bağlı<input inputMode="numeric" maxLength={10} placeholder="5xxxxxxxxx" value={formData.phone_number} autoComplete="off" onChange={change('phone_number')} /></label>
+        <label className="fld">E-posta, isteğe bağlı<input type="text" inputMode="email" placeholder="ad@ornek.com" value={formData.email_address} autoComplete="off" onChange={change('email_address')} /></label>
+      </div>
+      <footer className="pf">
+        {problem && <div className="err" role="alert">{problem}</div>}
+        <Button size="lg" type="submit" loading={loading}>Kaydet ve adisyona ekle</Button>
+      </footer>
+    </form>
   );
 }
 
 function customerLabel(customer) {
   if (customer.type == 2) return customer.company_name;
-  return `${customer.name} ${customer.surname}`;
+  return [customer.name, customer.surname].filter(Boolean).join(' ');
 }
 
 export { customerLabel };

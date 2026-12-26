@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
-import MetroShell from '../components/metro/MetroShell';
-import { listTariffs, money } from '../lib/api';
+import { RefreshCw } from 'lucide-react';
+import { EmptyState } from '@/components/arc/empty-state/empty-state';
+import { Button, Loading, Top, sm, tl } from '../components/ui/ui';
+import { listTariffs } from '../lib/api';
 import { stationTypeLabel, stationTypeOrder } from '../lib/stationTypes';
 
 function groupTariffs(rows) {
@@ -10,7 +12,7 @@ function groupTariffs(rows) {
     if (!groups.has(key)) {
       groups.set(key, {
         key,
-        label: key === 'general' ? 'Genel / Tüm servisler' : stationTypeLabel(key, key),
+        label: key === 'general' ? 'Tüm masa türleri' : stationTypeLabel(key, key),
         rows: [],
       });
     }
@@ -20,16 +22,11 @@ function groupTariffs(rows) {
     stationTypeOrder(a.key) - stationTypeOrder(b.key) || a.label.localeCompare(b.label, 'tr'));
 }
 
-/**
- * Salt okunur tarife listesi.
- * Tanım / düzenleme yalnızca POSM-Web → Kafe → Tarifeler.
- * Program açılışında Splash bootstrap ile buluttan iner.
- */
+/** Salt okunur tarife listesi. Tanım ve düzenleme yönetim panelinde. */
 export default function Tariffs() {
   const [rows, setRows] = useState([]);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const tariffGroups = groupTariffs(rows);
 
   const refresh = useCallback(async () => {
     try {
@@ -39,7 +36,7 @@ export default function Tariffs() {
       setRows(res?.data || []);
     } catch (err) {
       console.error(err);
-      setError('Tarifeler yüklenemedi. İnternet / eşleştirme durumunu kontrol edin.');
+      setError('Tarifeler yüklenemedi. İnternet bağlantınızı ve cihaz eşleşmesini kontrol edin.');
     } finally {
       setLoading(false);
     }
@@ -50,57 +47,35 @@ export default function Tariffs() {
   }, [refresh]);
 
   return (
-    <MetroShell title="Tarifeler" subtitle="Fiyatlandırma ve dönem tarifeleri">
-      <div className="win11-metro-inner space-y-4">
-        {error && <div className="cafe-banner">{error}</div>}
-
-        <div className="win11-metro-card flex flex-wrap items-center justify-between gap-3 p-4">
-          <p className="text-sm opacity-80">
-            Tarifeler bu ekrandan yalnızca görüntülenebilir, düzenlemek için yönetim arayüzünü kullanmalısınız.
-          </p>
-          <button type="button" className="cafe-btn cafe-btn-ghost" onClick={refresh}>
-            Yenile
-          </button>
-        </div>
-
-        {loading && <p className="text-sm opacity-70">Yükleniyor…</p>}
-
-        {!loading && rows.length === 0 && (
-          <p className="win11-metro-card p-6 text-center text-sm opacity-70">
-            Henüz tarife yok. POSM&apos;den tarife ekleyip programı yeniden başlatın veya
-            Splash senkronunu bekleyin.
-          </p>
-        )}
-
-        <div className="space-y-7">
-          {tariffGroups.map((group) => (
-            <section key={group.key} className="space-y-3">
-              <div className="flex items-center gap-3">
-                <h2 className="text-sm font-semibold">{group.label}</h2>
-                <span className="cafe-badge cafe-badge-offline">{group.rows.length} tarife</span>
-                <div className="h-px flex-1 bg-[var(--win11-metro-border)]" />
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                {group.rows.map((t) => (
-                  <article key={t.id} className="win11-metro-card p-4">
-                    <div className="mb-2 flex items-start justify-between gap-2">
-                      <h3 className="text-base font-semibold">{t.name}</h3>
-                      {t.isDefault && <span className="cafe-badge cafe-badge-online">Varsayılan</span>}
-                    </div>
-                    <p className="text-2xl font-semibold tracking-tight">{money(t.hourlyRate)}</p>
-                    <p className="win11-metro-subtitle mt-1">/saat</p>
-                    <ul className="mt-2 space-y-0.5 text-xs opacity-80">
-                      <li>Açılış: {money(t.openingFee || 0)}</li>
-                      <li>Ücretsiz: {t.freeMinutes || 0} dk</li>
-                      {t.schedules?.length > 0 && <li>+{t.schedules.length} dönem fiyatı</li>}
-                    </ul>
-                  </article>
-                ))}
-              </div>
-            </section>
-          ))}
-        </div>
+    <main className="main">
+      <Top title="Tarifeler" right={<Button variant="secondary" loading={loading && rows.length > 0} onClick={refresh}><RefreshCw {...sm} />Yenile</Button>} />
+      <div className="scroll narrow">
+        <p className="soft">Tarifeler burada yalnızca görüntülenir. Değiştirmek için yönetim panelini kullanın.</p>
+        {error && <p className="err" role="alert">{error}</p>}
+        {loading && !rows.length && <Loading />}
+        {!loading && !error && !rows.length && <EmptyState title="Henüz tarife yok" description="Yönetim panelinden tarife ekleyip Yenile düğmesine basın." />}
+        {groupTariffs(rows).map((group) => (
+          <section key={group.key} className="group">
+            <header><h2>{group.label}</h2><span>{group.rows.length} tarife</span></header>
+            <div className="sheet tbl fix trf">
+              <table>
+                <thead><tr><th>Tarife</th><th className="r">Saatlik</th><th className="r">Açılış</th><th className="r">Ücretsiz</th><th className="hide">Dönem fiyatı</th></tr></thead>
+                <tbody>
+                  {group.rows.map((tariff) => (
+                    <tr key={tariff.id}>
+                      <td><b>{tariff.name}</b>{tariff.isDefault && <span className="st" data-o="">Varsayılan</span>}</td>
+                      <td className="num r"><b>{tl(tariff.hourlyRate)}</b></td>
+                      <td className="num r" data-l="Açılış">{Number(tariff.openingFee) ? tl(tariff.openingFee) : 'Yok'}</td>
+                      <td className="num r" data-l="Ücretsiz">{tariff.freeMinutes ? `${tariff.freeMinutes} dk` : 'Yok'}</td>
+                      <td className="hide" data-l="Dönem fiyatı">{tariff.schedules?.length ? `${tariff.schedules.length} dönem` : 'Yok'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        ))}
       </div>
-    </MetroShell>
+    </main>
   );
 }

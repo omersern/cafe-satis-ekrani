@@ -1,147 +1,182 @@
-import { useEffect, useRef, useState } from 'react';
-import { NavLink } from 'react-router-dom';
+import { forwardRef, useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  CalendarDays, ChartNoAxesColumn, CloudOff, CloudUpload, LayoutGrid, Menu as MenuIcon, Moon, ReceiptText,
+  Settings as Cog, Sun, SunMedium, Tag, UserRound,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import useAfkTimer from '../hooks/useAfkTimer';
 import { usePermissions } from '../hooks/usePermissions';
-import { getInteractionMode, getSidebarPosition, INTERACTION_MODES } from '../lib/layout';
+import { getInteractionMode, getScreenKeyboard, getSidebarPosition, INTERACTION_MODES } from '../lib/layout';
 import { PERMS } from '../lib/permissions';
 import { ROUTES } from '../lib/routes';
-import GlobalHeader from './GlobalHeader';
+import { animateTheme, getTheme, toggleTheme } from '../lib/theme';
+import NotificationsBell from './NotificationsBell';
+import { LoginRequestsProvider } from './sale/LoginRequestsNotifier';
+import { Osk } from './ui/Osk';
+import { Drop, ic, mob } from './ui/ui';
 
-const navItems = [
-  { to: ROUTES.metro, label: 'Genel bakış', icon: 'home', end: true },
-  { to: ROUTES.sale, label: 'Satış', icon: 'sale', permission: PERMS.SELL_PRODUCTS },
-  { to: ROUTES.additionReports, label: 'Adisyon raporu', icon: 'reports', permission: PERMS.VIEW_REPORTS },
-  { to: ROUTES.reservations, label: 'Rezervasyonlar', icon: 'calendar', permission: PERMS.VIEW_RESERVATIONS },
-  { to: ROUTES.tariffs, label: 'Tarifeler', icon: 'tariffs' },
-  { to: ROUTES.day, label: 'Gün işlemleri', icon: 'day', permissions: [PERMS.DAY_OPEN, PERMS.DAY_CLOSE] },
-];
-
-const paths = {
-  home: <><path d="M4 10.5 12 4l8 6.5V20H4z" /><path d="M9 20v-6h6v6" /></>,
-  sale: <><path d="M4 5h16l-1 5H5z" /><path d="M6 10v10h12V10M9 14h6" /></>,
-  reports: <><path d="M6 3h12v18H6z" /><path d="M9 8h6M9 12h6M9 16h4" /></>,
-  calendar: <><rect x="4" y="5" width="16" height="15" rx="2" /><path d="M8 3v4M16 3v4M4 10h16M8 14h3M14 14h2" /></>,
-  tariffs: <><circle cx="12" cy="12" r="9" /><path d="M15 8.5c-.8-.5-1.7-.8-2.8-.8-1.5 0-2.5.7-2.5 1.8 0 2.8 5 1.3 5 4.3 0 1.2-1 2-2.7 2-1.2 0-2.3-.4-3-1M12 6v12" /></>,
-  day: <><path d="M4 6h16v14H4z" /><path d="M8 3v6M16 3v6M4 11h16M8 15h3" /></>,
-  settings: <><circle cx="12" cy="12" r="3" /><path d="M19 12a7 7 0 0 0-.1-1l2-1.5-2-3.4-2.4 1A7 7 0 0 0 15 6l-.3-2.6h-4L10.4 6a7 7 0 0 0-1.5.9l-2.4-1-2 3.4 2 1.5a7 7 0 0 0 0 2.2l-2 1.5 2 3.4 2.4-1a7 7 0 0 0 1.5.9l.3 2.6h4l.3-2.6a7 7 0 0 0 1.5-.9l2.4 1 2-3.4-2-1.5a7 7 0 0 0 .1-1Z" /></>,
-};
-
-function Icon({ name }) {
-  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
-}
-
-export default function AppShell({ children }) {
-  const { can, staff, logout } = useAuth();
-  const { hasPermission, ready: permissionsReady } = usePermissions();
-  const [position, setPosition] = useState(getSidebarPosition);
-  const [interactionMode, setInteractionMode] = useState(getInteractionMode);
-  const [mobileOpen, setMobileOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
-  const profileRef = useRef(null);
-  const touchStartRef = useRef(null);
-  const visibleItems = navItems.filter((item) => {
-    if (item.to === ROUTES.metro) return permissionsReady && hasPermission('reports.sales');
-    return item.permissions ? item.permissions.some(can) : !item.permission || can(item.permission);
-  });
-
+/** localStorage'da tutulan bir ayarı, olayı gelince yeniden okur. */
+function useStored(read, eventName) {
+  const [value, setValue] = useState(read);
   useEffect(() => {
-    const sync = (event) => setPosition(event.detail || getSidebarPosition());
-    window.addEventListener('wpos:sidebar-position-change', sync);
-    window.addEventListener('storage', sync);
-    return () => { window.removeEventListener('wpos:sidebar-position-change', sync); window.removeEventListener('storage', sync); };
-  }, []);
-
-  useEffect(() => {
-    const sync = (event) => {
-      const mode = event.detail || getInteractionMode();
-      setInteractionMode(mode);
-      if (mode === INTERACTION_MODES.touch) setMobileOpen(false);
-    };
-    window.addEventListener('wpos:interaction-mode-change', sync);
+    const sync = () => setValue(read());
+    window.addEventListener(eventName, sync);
     window.addEventListener('storage', sync);
     return () => {
-      window.removeEventListener('wpos:interaction-mode-change', sync);
+      window.removeEventListener(eventName, sync);
       window.removeEventListener('storage', sync);
     };
-  }, []);
+  }, [read, eventName]);
+  return value;
+}
 
+const NavButton = forwardRef(({ icon: Icon, label, ...props }, ref) => (
+  <button ref={ref} type="button" className="nav" {...props}><Icon {...ic} /><span>{label}</span></button>
+));
+
+/** Yalnızca sorun varken görünür: bağlantı yok ya da buluta gitmeyi bekleyen kayıt var. */
+function CloudWarning({ side }) {
+  const { cloudStatus, refreshCloudStatus } = useAuth();
   useEffect(() => {
-    const close = (event) => {
-      if (event.type === 'keydown' && event.key !== 'Escape') return;
-      if (event.type === 'pointerdown' && profileRef.current?.contains(event.target)) return;
-      setProfileOpen(false);
-      if (event.type === 'keydown') setMobileOpen(false);
-    };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => { document.removeEventListener('pointerdown', close); document.removeEventListener('keydown', close); };
+    refreshCloudStatus?.();
+    window.addEventListener('online', refreshCloudStatus);
+    return () => window.removeEventListener('online', refreshCloudStatus);
+  }, [refreshCloudStatus]);
+
+  if (!cloudStatus) return null;
+  const pending = cloudStatus.outbox?.pending ?? 0;
+  const unsynced = cloudStatus.syncHealth?.unsyncedClosed ?? 0;
+  const lines = [
+    !cloudStatus.online && ['Bulut bağlantısı yok', CloudOff],
+    pending > 0 && [cloudStatus.hasCloudAuth ? `${pending} kayıt gönderilmeyi bekliyor` : `${pending} kayıt PIN girişinden sonra gönderilecek`, CloudUpload],
+    unsynced > 0 && [`${unsynced} kapalı adisyon buluta gitmedi`, CloudUpload],
+  ].filter(Boolean);
+  if (!lines.length) return null;
+  const label = cloudStatus.online ? `${pending + unsynced} bekliyor` : 'Çevrimdışı';
+  return (
+    <Drop
+      side={side}
+      trigger={<NavButton icon={cloudStatus.online ? CloudUpload : CloudOff} label={label} data-warn="" aria-label={lines.map(([text]) => text).join('. ')} />}
+      items={lines.map(([text, Icon]) => [text, Icon, refreshCloudStatus])}
+    />
+  );
+}
+
+/** AFK sayacı saniyede bir yenilenir; yalnızca bu parça yeniden çizilsin diye ayrı. */
+function MainMenu({ side, open, onOpenChange, pages, current, go }) {
+  const { staff, logout, can } = useAuth();
+  const { afkLabel } = useAfkTimer();
+  const [theme, setTheme] = useState(getTheme);
+  useEffect(() => {
+    const sync = () => setTheme(getTheme());
+    window.addEventListener('wpos:theme-change', sync);
+    return () => window.removeEventListener('wpos:theme-change', sync);
   }, []);
+  const dark = theme === 'dark';
+  return (
+    <Drop
+      side={side}
+      open={open}
+      onOpenChange={onOpenChange}
+      trigger={<NavButton icon={MenuIcon} label="Menü" aria-current={current ? 'true' : undefined} />}
+      items={[
+        ...pages.map(([route, label, Icon]) => [label, Icon, () => go(route)]),
+        null,
+        [dark ? 'Açık tema' : 'Koyu tema', dark ? Sun : Moon, () => animateTheme(toggleTheme)],
+        ...(can(PERMS.MANAGE_SETTINGS) ? [['Ayarlar', Cog, () => go(ROUTES.settings)]] : []),
+        null,
+        [`${staff?.name || 'Kullanıcı'}, çıkış yap`, UserRound, logout, { sub: `İşlem yapılmazsa ${afkLabel} sonra çıkılır` }],
+      ]}
+    />
+  );
+}
 
-  const handleEdgeSwipeStart = (event) => {
-    if (event.pointerType !== 'touch') return;
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-    touchStartRef.current = { x: event.clientX, y: event.clientY };
-  };
+const EDGE_PX = 36;
+const SWIPE_PX = 64;
 
-  const handleEdgeSwipeEnd = (event) => {
-    const start = touchStartRef.current;
-    touchStartRef.current = null;
-    if (!start || interactionMode !== INTERACTION_MODES.touch || event.pointerType !== 'touch' || mobileOpen) return;
-    const dx = event.clientX - start.x;
-    const dy = event.clientY - start.y;
-    const edge = 36;
-    const opens = (
-      (position === 'left' && start.x <= edge && dx >= 64)
-      || (position === 'right' && start.x >= window.innerWidth - edge && dx <= -64)
-      || (position === 'top' && start.y <= edge && dy >= 64)
-      || (position === 'bottom' && start.y >= window.innerHeight - edge && dy <= -64)
-    );
-    if (opens) setMobileOpen(true);
-  };
+/** Dokunmatik modda menünün olduğu kenardan içeri kaydırınca menü açılır. */
+function useEdgeSwipe(enabled, position, onOpen) {
+  const openRef = useRef(onOpen);
+  openRef.current = onOpen;
+  useEffect(() => {
+    if (!enabled) return undefined;
+    let start = null;
+    const down = (event) => { start = event.pointerType === 'touch' ? { x: event.clientX, y: event.clientY } : null; };
+    const cancel = () => { start = null; };
+    const up = (event) => {
+      if (!start) return;
+      const { x, y } = start;
+      const dx = event.clientX - x;
+      const dy = event.clientY - y;
+      start = null;
+      if (
+        (position === 'left' && x <= EDGE_PX && dx >= SWIPE_PX)
+        || (position === 'right' && x >= innerWidth - EDGE_PX && dx <= -SWIPE_PX)
+        || (position === 'top' && y <= EDGE_PX && dy >= SWIPE_PX)
+        || (position === 'bottom' && y >= innerHeight - EDGE_PX && dy <= -SWIPE_PX)
+      ) openRef.current();
+    };
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', cancel, true);
+    return () => {
+      window.removeEventListener('pointerdown', down, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', cancel, true);
+    };
+  }, [enabled, position]);
+}
+
+/** Sayfalar .main (ve gerekiyorsa .pane) parçalarını doğrudan bu ızgaranın içine koyar. */
+export default function AppShell({ children }) {
+  const { can } = useAuth();
+  const { hasPermission, ready: permissionsReady } = usePermissions();
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const position = useStored(getSidebarPosition, 'wpos:sidebar-position-change');
+  const touch = useStored(getInteractionMode, 'wpos:interaction-mode-change') === INTERACTION_MODES.touch;
+  const keyboard = useStored(getScreenKeyboard, 'wpos:screen-keyboard-change');
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEdgeSwipe(touch, position, () => setMenuOpen(true));
+
+  const go = (route) => { if (route !== pathname) navigate(route); };
+  const side = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[position];
+  const main = [
+    can(PERMS.SELL_PRODUCTS) && [ROUTES.sale, 'Satış', LayoutGrid],
+    can(PERMS.VIEW_REPORTS) && [ROUTES.additionReports, 'Adisyonlar', ReceiptText],
+    can(PERMS.VIEW_RESERVATIONS) && [ROUTES.reservations, 'Rezervasyon', CalendarDays],
+  ].filter(Boolean);
+  const pages = [
+    permissionsReady && hasPermission('reports.sales') && [ROUTES.metro, 'Genel bakış', ChartNoAxesColumn],
+    can(PERMS.VIEW_REPORTS) && [ROUTES.additionReports, 'Adisyon raporu', ReceiptText],
+    [ROUTES.tariffs, 'Tarifeler', Tag],
+    (can(PERMS.DAY_OPEN) || can(PERMS.DAY_CLOSE)) && [ROUTES.day, 'Gün işlemleri', SunMedium],
+  ].filter(Boolean);
 
   return (
-    <div
-      className={`edge-shell edge-sidebar-${position}${mobileOpen ? ' edge-sidebar-open' : ''}`}
-    >
-      {interactionMode === INTERACTION_MODES.touch && !mobileOpen && (
-        <div
-          className={`edge-swipe-zone is-${position}`}
-          aria-hidden="true"
-          onPointerDown={handleEdgeSwipeStart}
-          onPointerUp={handleEdgeSwipeEnd}
-          onPointerCancel={() => { touchStartRef.current = null; }}
-        />
-      )}
-      <button type="button" className="edge-sidebar-backdrop" onClick={() => setMobileOpen(false)} aria-label="Menüyü kapat" />
-      <aside className="edge-sidebar" aria-label="Ana navigasyon">
-        <NavLink to={ROUTES.metro} className="edge-brand" onClick={() => setMobileOpen(false)}>
-          <img src="./favicon.png" alt="" />
-          <span><strong>Webbek WPOS</strong><small>Eğlence merkezleri için.</small></span>
-        </NavLink>
-        <hr/>
-        <nav className="edge-nav">
-          {visibleItems.map((item) => (
-            <NavLink key={item.to} to={item.to} end={item.end} onClick={() => setMobileOpen(false)} className={({ isActive }) => `edge-nav-item${isActive ? ' is-active' : ''}`}>
-              <Icon name={item.icon} /><span>{item.label}</span>
-            </NavLink>
+    <LoginRequestsProvider enabled={can(PERMS.SELL_PRODUCTS)}>
+      <div className="app" data-pos={position}>
+        <nav className="side" aria-label="Ana menü">
+          <div className="brand"><img src="./simge.svg" alt="" /><span>WPOS Cafe</span></div>
+          {main.map(([route, label, Icon]) => (
+            <NavButton key={route} icon={Icon} label={label} aria-current={pathname === route ? 'page' : undefined} onClick={() => go(route)} />
           ))}
+          <i className="grow" />
+          <CloudWarning side={side} />
+          <MainMenu
+            side={side}
+            open={menuOpen}
+            onOpenChange={setMenuOpen}
+            pages={pages}
+            current={!main.some(([route]) => route === pathname)}
+            go={go}
+          />
         </nav>
-        <div className="edge-sidebar-footer">
-          {can(PERMS.MANAGE_SETTINGS) && <NavLink to={ROUTES.settings} onClick={() => setMobileOpen(false)} className={({ isActive }) => `edge-nav-item${isActive ? ' is-active' : ''}`}><Icon name="settings" /><span>Ayarlar</span></NavLink>}
-          <div className="edge-user-wrap" ref={profileRef}>
-            {profileOpen && <div className="edge-user-menu" role="menu"><button type="button" role="menuitem" onClick={logout}>Çıkış yap</button></div>}
-            <button type="button" className="edge-user" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen} aria-haspopup="menu">
-              <span className="edge-avatar">{(staff?.name || 'W').trim().charAt(0).toLocaleUpperCase('tr-TR')}</span>
-              <span className="edge-user-copy"><strong>{staff?.name || 'Kullanıcı'}</strong><small>Aktif oturum</small></span>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="m8 10 4 4 4-4" /></svg>
-            </button>
-          </div>
-        </div>
-      </aside>
-      <section className="edge-workspace">
-        <GlobalHeader onMenu={() => setMobileOpen(true)} />
-        <div className="edge-page">{children}</div>
-      </section>
-    </div>
+        {children}
+        <NotificationsBell />
+        {touch && keyboard && !mob() && <Osk />}
+      </div>
+    </LoginRequestsProvider>
   );
 }

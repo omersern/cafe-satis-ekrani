@@ -1,49 +1,31 @@
 import { useEffect } from 'react';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from './SaleModal';
+import { Button, Modal, keyBelongsToTarget } from '../../ui/ui';
 
-export default function ConfirmDialog({
-  open,
-  title,
-  message,
-  confirmLabel = 'Evet',
-  cancelLabel = 'İptal',
-  tone = 'danger',
-  onConfirm,
-  onCancel,
-}) {
+/** Enter onaylar, Escape vazgeçer. */
+function Confirm({ title, message, confirmLabel = 'Evet', cancelLabel = 'Vazgeç', tone = 'danger', onConfirm, onCancel }) {
+  const confirm = () => { onConfirm?.(); onCancel?.(); };
   useEffect(() => {
-    if (!open) return undefined;
-    const confirm = (event) => {
-      if (event.key !== 'Enter' || event.repeat) return;
+    const onKey = (event) => {
+      if (event.key !== 'Enter' || keyBelongsToTarget(event)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      onConfirm?.();
-      onCancel?.();
+      if (!event.repeat) confirm();
     };
-    window.addEventListener('keydown', confirm);
-    return () => window.removeEventListener('keydown', confirm);
-  }, [open, onConfirm, onCancel]);
-
-  if (!open) return null;
-
-  const confirmClass = tone === 'primary' ? saleBtn.primary : saleBtn.danger;
-
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  });
   return (
-    <SaleModalOverlay onClose={onCancel} className="max-w-sm" zIndex="z-[60]">
-      <SaleModalHeader title={title} onClose={onCancel} />
-      <SaleModalBody>
-        <p className="text-sm leading-relaxed text-slate-400">{message}</p>
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onCancel} className={saleBtn.ghost}>{cancelLabel}</button>
-        <button
-          type="button"
-          onClick={() => { onConfirm(); onCancel(); }}
-          className={confirmClass}
-        >
-          {confirmLabel}
-        </button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+    <Modal title={title} className="ask" onClose={onCancel}>
+      <h2>{title}</h2>
+      <p>{message}</p>
+      <div className="two">
+        <Button variant="secondary" size="lg" onClick={onCancel}>{cancelLabel}</Button>
+        <Button variant={tone === 'primary' ? 'primary' : 'danger'} size="lg" autoFocus onClick={confirm}>{confirmLabel}</Button>
+      </div>
+    </Modal>
   );
+}
+
+export default function ConfirmDialog({ open, ...props }) {
+  return open ? <Confirm {...props} /> : null;
 }

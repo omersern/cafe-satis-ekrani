@@ -2,51 +2,41 @@
 
 ## Direction
 
-Webbek WPOS Cafe is a calm, technical operations workspace. It uses beUI's spatial-continuity principles—compact navigation, morphing surfaces, purposeful motion, command access, drawers and clear execution states—without copying beUI's visual identity.
+A calm, fast workspace for a cashier. Speed, legibility and few clicks win over decoration. Neutral surfaces; the accent only marks what is active, selected or primary.
 
 ## Foundations
 
-- `src/styles/beui.css` is the final design layer and owns shared design tokens.
-- Light and dark themes are balanced separately through the `--edge-*` token family.
-- Surfaces use low-contrast borders, restrained elevation and generous whitespace.
-- The accent color is reserved for selection, focus and primary actions.
-- Controls use 40 px minimum height; frequently touched surfaces target 44 px or more.
+- `src/components/arc/foundation.css` owns the Arc UI tokens (`--background`, `--surface`, `--foreground`, `--border`, `--accent`, `--danger`).
+- `src/styles/app.css` is the only app stylesheet. There is no Tailwind.
+- Shared pieces live in `src/components/ui/ui.jsx`; Arc components in `src/components/arc`.
+- Themes: `html[data-theme=dark|light]`. Touch mode: `html[data-touch]`. Dark steps: `--app` 18% < `--background` (panels) 23% < `--surface` (cards) 28% < `--surface-muted` (controls) 33.5%; overrides sit at the end of `app.css`.
+- Weights 400 and 500, sentence case, Turkish text, no em dashes.
 
 ## Layout
 
-- Desktop uses a 252 px navigation rail, a 72 px collapsed rail and a flexible workspace.
-- The content area caps readable dashboard pages at 1480 px while sales and remote-screen workflows can use full width.
-- Sidebar location preferences remain supported on every edge.
-- At 900 px and below navigation becomes a focusable drawer. At 640 px and below modals become bottom sheets where the existing component structure allows it.
-
-## Components
-
-- Navigation links, profile menu and command palette share the same compact menu language.
-- Cards are used for grouped information, not as decoration around every section.
-- Buttons, inputs, selects, tabs, tables, modals, toasts and status surfaces share one radius, spacing and focus system.
-- Sales, reservations, day management, settings, PIN login, remote screen and messenger surfaces inherit the same tokens.
-- Tables use quiet headers, sticky column labels and row hover feedback.
-- Modal headers and footers remain stable while the body scrolls.
+- `.app[data-pos=left|top|bottom|right]` holds the short sidebar, the page (`.main`), the side pane (`.pane`) and the notification bell.
+- The remaining pages open from "Menü".
+- At 820 px and below the sidebar becomes a bottom bar and the pane a sheet.
+- Occupied tables are red toned; a table whose time is over is solid red.
 
 ## Motion
 
-- Quick hover and press feedback uses 140 ms.
-- Layout, modal and drawer changes use 220 ms with a smooth spring-like easing curve.
-- Modal and menu entrances combine small translation with opacity; distance stays below 10 px.
-- `prefers-reduced-motion` reduces all animation and transition durations to effectively zero.
+- `motion/react` with the presets in `src/components/arc/lib/motion-tokens.ts`.
+- `prefers-reduced-motion` removes movement everywhere.
+- The login animation is `src/components/ui/door.js`; keep `door-LICENSE.txt` next to it.
 
-## Accessibility
+## Accessibility and keyboard
 
-- All interactive elements receive a visible focus ring.
-- Sidebar and profile controls support keyboard activation.
-- The command palette opens with Ctrl/Cmd+K and closes with Escape.
-- Existing Escape, Enter and Space behavior in operational modals remains intact.
-- Color is never the sole focus indicator; selected elements also use surface, outline or inset indicators.
+- Targets are at least 44 px. Focus rings show for keyboard use only.
+- Color is never the only sign of a state.
+- PIN screen: digits, Backspace, Escape/Delete (clear), Enter, arrows (change staff).
+- Sale: Space opens payment. Payment: digits, comma, Backspace, Space (fill the remaining amount), Enter (take payment), Escape.
+- Dialogs: Enter confirms, Escape closes the topmost one.
 
-## Engineering Rules
+## Engineering rules
 
 - Keep business logic, API calls, authentication and routes outside the design layer.
-- Add new UI through the existing shared classes before introducing one-off styles.
-- Use semantic `--edge-*` tokens rather than hardcoded theme colors for new components.
-- Do not add a UI dependency unless native React and CSS cannot meet the requirement.
+- Use tokens, not raw colors, in new components.
+- React 18: components that receive a ref need `forwardRef`.
+- Do not add a UI dependency unless React, CSS and the installed ones cannot do it.
 - Build artifacts are created only when explicitly requested.

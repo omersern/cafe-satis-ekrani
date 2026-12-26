@@ -1,54 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from './ui/SaleModal';
-import SaleSubmitButton from './ui/SaleSubmitButton';
+import useEscapeClose from '../../hooks/useEscapeClose';
+import { Button, Head, Opt, Step, tl } from '../ui/ui';
 
-function QuantityModal({ product, onClose, onSubmit }) {
-  const [quantity, setQuantity] = useState(1);
-  const [note, setNote] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
-  const handleClose = isSubmitting ? undefined : onClose;
-
-  const handleSubmit = async () => {
-    setIsSubmitting(true);
-    try {
-      await onSubmit(product.id, quantity, {}, parseFloat(product.sell_price), note);
-    } catch {
-      // hata üst bileşende gösterilir
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  return (
-    <SaleModalOverlay onClose={handleClose} className="max-w-md">
-      <SaleModalHeader title={product.name} subtitle="Eklenecek miktarı belirtin" onClose={handleClose} />
-      <SaleModalBody>
-        <div className="flex items-center justify-center gap-6">
-          <button type="button" disabled={isSubmitting} onClick={() => setQuantity((q) => Math.max(1, q - 1))} className={saleBtn.qty}>-</button>
-          <span className="w-16 text-center font-mono text-5xl text-white">{quantity}</span>
-          <button type="button" disabled={isSubmitting} onClick={() => setQuantity((q) => q + 1)} className={saleBtn.qty}>+</button>
-        </div>
-        <textarea
-          value={note}
-          disabled={isSubmitting}
-          onChange={(e) => setNote(e.target.value.slice(0, 100))}
-          placeholder="Sipariş notu (opsiyonel)"
-          className={`${saleBtn.input} mt-4 resize-none`}
-          rows={2}
-          maxLength={100}
-        />
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" disabled={isSubmitting} onClick={onClose} className={saleBtn.ghost}>İptal</button>
-        <SaleSubmitButton loading={isSubmitting} onClick={handleSubmit} className={saleBtn.primary}>
-          Adisyona ekle
-        </SaleSubmitButton>
-      </SaleModalFooter>
-    </SaleModalOverlay>
-  );
-}
-
+/** Seçenekli ürün; seçeneği olmayan üründe yalnızca not ve adet. */
 export default function VariantModal({ product, onClose, onSubmit, variantGroups, variants }) {
   const [quantity, setQuantity] = useState(1);
   const [selectedVariants, setSelectedVariants] = useState({});
@@ -57,6 +11,7 @@ export default function VariantModal({ product, onClose, onSubmit, variantGroups
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleClose = isSubmitting ? undefined : onClose;
+  useEscapeClose(handleClose);
 
   const productVariantGroups = useMemo(
     () => variantGroups.filter((vg) => vg.product_id === product.id),
@@ -103,12 +58,14 @@ export default function VariantModal({ product, onClose, onSubmit, variantGroups
     });
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (isSubmitting) return;
     const missingRequired = productVariantGroups.filter(
       (group) => group.is_required && !selectedVariants[group.id],
     );
     if (missingRequired.length > 0) {
-      setValidationError('Lütfen tüm zorunlu seçenekleri belirtin.');
+      setValidationError(`Zorunlu seçim: ${missingRequired.map((group) => group.name).join(', ')}`);
       return;
     }
     setValidationError('');
@@ -122,85 +79,44 @@ export default function VariantModal({ product, onClose, onSubmit, variantGroups
     }
   };
 
-  if (productVariantGroups.length === 0) {
-    return (
-      <QuantityModal
-        product={product}
-        onClose={onClose}
-        onSubmit={onSubmit}
-      />
-    );
-  }
+  const total = calculatePrice() * quantity;
 
   return (
-    <SaleModalOverlay onClose={handleClose} className="max-w-lg">
-      <SaleModalHeader title={product.name} subtitle="Seçenekleri belirtin" onClose={handleClose} />
-      <SaleModalBody className="space-y-4">
-        {validationError && (
-          <p className="rounded-2xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-500/20">{validationError}</p>
-        )}
-        {productVariantGroups.sort((a, b) => a.sort_order - b.sort_order).map((group) => {
-          const groupVariants = variants.filter((v) => v.group_id === group.id).sort((a, b) => a.sort_order - b.sort_order);
-          return (
-            <div key={group.id}>
-              <h4 className="mb-3 font-semibold text-white">
-                {group.name}
-                {group.is_required == 1 && <span className="ml-1 text-rose-400">*</span>}
-                {group.is_multiple == 1 && (
-                  <span className="ml-2 text-xs text-blue-400">(çoklu seçim)</span>
-                )}
-              </h4>
-              <div className="grid grid-cols-2 gap-2">
-                {groupVariants.map((variant) => {
-                  const isSelected = group.is_multiple
-                    ? (selectedVariants[group.id] || []).includes(variant.id)
-                    : selectedVariants[group.id] === variant.id;
-                  return (
-                    <button
-                      key={variant.id}
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => handleVariantSelect(group.id, variant.id, group.is_multiple)}
-                      className={`rounded-lg border p-3 text-sm font-medium transition-colors ${
-                        isSelected
-                          ? saleBtn.choice(true)
-                          : saleBtn.choice(false)
-                      }`}
-                    >
-                      <span>{variant.name}</span>
-                      {parseFloat(variant.price_modifier) !== 0 && (
-                        <div className="mt-0.5 text-xs opacity-75">
-                          {parseFloat(variant.price_modifier) > 0 ? '+' : ''}
-                          {parseFloat(variant.price_modifier).toFixed(2)} ₺
-                        </div>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+    <form className="pane-form" onSubmit={handleSubmit}>
+      <Head title={product.name} sub={tl(product.sell_price)} back={onClose} />
+      <div className="pb">
+        {[...productVariantGroups].sort((x, y) => x.sort_order - y.sort_order).map((group) => (
+          <fieldset key={group.id} disabled={isSubmitting}>
+            <legend>
+              {group.name}
+              <small>{group.is_required == 1 ? ' zorunlu' : ''}{group.is_multiple == 1 ? ' birden fazla seçilebilir' : ''}</small>
+            </legend>
+            <div className="opts">
+              {variants.filter((variant) => variant.group_id === group.id).sort((x, y) => x.sort_order - y.sort_order).map((variant) => {
+                const selected = group.is_multiple
+                  ? (selectedVariants[group.id] || []).includes(variant.id)
+                  : selectedVariants[group.id] === variant.id;
+                const extra = parseFloat(variant.price_modifier);
+                return (
+                  <Opt key={variant.id} on={selected} onClick={() => handleVariantSelect(group.id, variant.id, group.is_multiple)}>
+                    <span>{variant.name}</span>
+                    {extra !== 0 && <span className="num soft">{extra > 0 ? '+' : ''}{tl(extra)}</span>}
+                  </Opt>
+                );
+              })}
             </div>
-          );
-        })}
-        <div className="border-t border-slate-700 pt-4">
-          <h4 className="mb-2 text-center font-semibold text-white">Miktar</h4>
-          <div className="flex items-center justify-center gap-4">
-            <button type="button" disabled={isSubmitting} onClick={() => setQuantity((q) => Math.max(1, q - 1))} className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-600 bg-slate-700 text-xl font-bold text-white transition-colors hover:bg-slate-600">-</button>
-            <span className="w-14 text-center font-mono text-3xl text-white">{quantity}</span>
-            <button type="button" disabled={isSubmitting} onClick={() => setQuantity((q) => q + 1)} className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-600 bg-slate-700 text-xl font-bold text-white transition-colors hover:bg-slate-600">+</button>
-          </div>
-        </div>
-        <textarea value={note} disabled={isSubmitting} onChange={(e) => setNote(e.target.value.slice(0, 100))} placeholder="Ürün için not ekleyin... (opsiyonel)" className={`${saleBtn.input} resize-none`} rows={2} maxLength={100} />
-        <div className="rounded-lg bg-slate-700 p-3 text-center">
-          <div className="text-xs text-slate-400">Toplam Fiyat</div>
-          <div className="text-xl font-bold text-white">{(calculatePrice() * quantity).toFixed(2)} ₺</div>
-        </div>
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" disabled={isSubmitting} onClick={onClose} className={saleBtn.ghost}>İptal</button>
-        <SaleSubmitButton loading={isSubmitting} onClick={handleSubmit} className={saleBtn.primary}>
-          Adisyona ekle
-        </SaleSubmitButton>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+          </fieldset>
+        ))}
+        <label className="fld">
+          Sipariş notu, isteğe bağlı
+          <input value={note} maxLength={100} disabled={isSubmitting} placeholder="Ör. az buzlu" autoComplete="off" onChange={(event) => setNote(event.target.value.slice(0, 100))} />
+        </label>
+      </div>
+      <footer className="pf">
+        {validationError && <div className="err" role="alert">{validationError}</div>}
+        <div className="kv mid"><span>Adet</span><Step n={quantity} set={setQuantity} max={999} disabled={isSubmitting} name="Adet" /></div>
+        <Button size="lg" type="submit" loading={isSubmitting}>{tl(total)} ekle</Button>
+      </footer>
+    </form>
   );
 }

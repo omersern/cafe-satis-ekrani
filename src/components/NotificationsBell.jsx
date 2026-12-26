@@ -1,9 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Bell, BellOff, LifeBuoy, LogIn, Usb } from 'lucide-react';
 import {
   clearAllNotifications,
   listNotifications,
   markNotificationRead,
 } from '../lib/api';
+import useEscapeClose from '../hooks/useEscapeClose';
+import { Button, ic, mob, mt } from './ui/ui';
+import ConfirmDialog from './sale/ui/ConfirmDialog';
+import { useLoginRequests } from './sale/LoginRequestsNotifier';
+
+const TYPES = {
+  support: ['Destek', LifeBuoy],
+  usb_connected: ['USB takıldı', Usb],
+  usb_disconnected: ['USB çıkarıldı', Usb],
+};
 
 function playDing() {
   try {
@@ -37,30 +49,27 @@ function formatTime(value) {
   }).format(date);
 }
 
-function typeLabel(type) {
-  if (type === 'support') return 'Destek';
-  if (type === 'usb_connected') return 'USB +';
-  if (type === 'usb_disconnected') return 'USB −';
-  return 'Bildirim';
-}
-
+/** Zil düğmesi ve bildirim penceresi. Bilgisayar giriş istekleri de en üstte görünür. */
 export default function NotificationsBell() {
+  const login = useLoginRequests();
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState([]);
   const [busy, setBusy] = useState(false);
-  const wrapRef = useRef(null);
+  const [asking, setAsking] = useState(false);
+  const buttonRef = useRef(null);
+  const panelRef = useRef(null);
   const seenUnread = useRef(new Set());
 
-  const unreadCount = items.filter((item) => !item.readAt).length;
+  const unread = items.filter((item) => !item.readAt);
+  const count = unread.length + login.requests.length;
 
   const refresh = useCallback(async () => {
     try {
       const res = await listNotifications();
       const list = res?.data || [];
-      const unread = list.filter((item) => !item.readAt);
-      const newUnread = unread.some((item) => !seenUnread.current.has(item.id));
-      if (newUnread && unread.length > 0) playDing();
-      seenUnread.current = new Set(unread.map((item) => item.id));
+      const fresh = list.filter((item) => !item.readAt);
+      if (fresh.some((item) => !seenUnread.current.has(item.id))) playDing();
+      seenUnread.current = new Set(fresh.map((item) => item.id));
       setItems(list);
     } catch { /* sessiz */ }
   }, []);
@@ -71,28 +80,20 @@ export default function NotificationsBell() {
     return () => window.removeEventListener('wpos:notifications-refresh', refresh);
   }, [refresh]);
 
+  useEscapeClose(open ? () => { setOpen(false); buttonRef.current?.focus(); } : undefined);
   useEffect(() => {
-    const close = (event) => {
-      if (event.type === 'keydown' && event.key !== 'Escape') return;
-      if (event.type === 'pointerdown' && wrapRef.current?.contains(event.target)) return;
-      setOpen(false);
+    if (!open) return undefined;
+    panelRef.current?.focus();
+    const outside = (event) => {
+      if (!event.target.closest('.npop,.bell,.nscrim,dialog,.notes')) setOpen(false);
     };
-    document.addEventListener('pointerdown', close);
-    document.addEventListener('keydown', close);
-    return () => {
-      document.removeEventListener('pointerdown', close);
-      document.removeEventListener('keydown', close);
-    };
-  }, []);
+    document.addEventListener('pointerdown', outside, true);
+    return () => document.removeEventListener('pointerdown', outside, true);
+  }, [open]);
 
-  const handleOpen = () => {
-    setOpen((value) => !value);
-  };
-
-  const handleRead = async (item) => {
-    if (item.readAt) return;
+  const handleRead = async (list) => {
     try {
-      await markNotificationRead(item.id);
+      await Promise.all(list.filter((item) => !item.readAt).map((item) => markNotificationRead(item.id)));
       await refresh();
     } catch { /* sessiz */ }
   };
@@ -104,72 +105,94 @@ export default function NotificationsBell() {
       await clearAllNotifications();
       seenUnread.current = new Set();
       setItems([]);
-    } finally {
+    } catch { /* sessiz */ } finally {
       setBusy(false);
     }
   };
 
+  const phone = mob();
   return (
-    <div className="edge-notifications-wrap" ref={wrapRef}>
+    <>
       <button
+        ref={buttonRef}
         type="button"
-        className={`edge-notifications-button${open ? ' is-open' : ''}`}
-        onClick={handleOpen}
+        className="bell"
         aria-expanded={open}
-        aria-haspopup="true"
-        aria-label={unreadCount > 0 ? `${unreadCount} okunmamış bildirim` : 'Bildirimler'}
+        aria-haspopup="dialog"
+        aria-label={count > 0 ? `Bildirimler, ${count} yeni` : 'Bildirimler'}
+        onClick={() => setOpen((value) => !value)}
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
-          <path d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 1 0-12 0v3.2c0 .5-.2 1-.6 1.4L4 17h5" />
-          <path d="M10 20a2 2 0 0 0 4 0" />
-        </svg>
-        {unreadCount > 0 && (
-          <span className="edge-notifications-badge">{unreadCount > 9 ? '9+' : unreadCount}</span>
-        )}
+        <Bell {...ic} />
+        {count > 0 && <em>{count > 9 ? '9+' : count}</em>}
       </button>
-
-      {open && (
-        <div className="edge-notifications-panel" role="dialog" aria-label="Bildirimler">
-          <div className="edge-notifications-head">
-            <strong>Bildirimler</strong>
-            <button
-              type="button"
-              className="edge-notifications-clear"
-              disabled={busy || items.length === 0}
-              onClick={handleClearAll}
-            >
-              Tümünü sil
-            </button>
-          </div>
-
-          {items.length === 0 ? (
-            <p className="edge-notifications-empty">Henüz bildirim yok.</p>
-          ) : (
-            <ul className="edge-notifications-list">
-              {items.map((item) => (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={`edge-notification-item${item.readAt ? ' is-read' : ' is-unread'}`}
-                    onClick={() => handleRead(item)}
-                  >
-                    <span className="edge-notification-meta">
-                      <span className={`edge-notification-type type-${item.type}`}>{typeLabel(item.type)}</span>
-                      <time dateTime={item.createdAt}>{formatTime(item.createdAt)}</time>
-                    </span>
-                    <strong>{item.title}</strong>
-                    {item.body && <span>{item.body}</span>}
-                  </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div key="scrim" className="nscrim" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => setOpen(false)} />
+        )}
+        {open && (
+          <motion.div
+            key="panel"
+            ref={panelRef}
+            tabIndex={-1}
+            className="npop"
+            role="dialog"
+            aria-label="Bildirimler"
+            initial={phone ? { y: '100%' } : { opacity: 0, scale: 0.97, y: -6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ ...(phone ? { y: '100%' } : { opacity: 0, scale: 0.99 }), transition: { duration: mt.duration.exit } }}
+            transition={mt.spring.smooth}
+          >
+            <i className="grab" aria-hidden />
+            <header>
+              <h2>Bildirimler</h2>
+              <i className="grow" />
+              {unread.length > 0 && <button type="button" onClick={() => handleRead(items)}>Okundu say</button>}
+              {items.length > 0 && <button type="button" disabled={busy} onClick={() => setAsking(true)}>Tümünü sil</button>}
+            </header>
+            <ul>
+              {login.requests.map((request) => (
+                <li key={`r${request.id}`} className="nq">
+                  <LogIn {...ic} />
+                  <div>
+                    <b>{request.computerName || request.machineId} giriş istiyor</b>
+                    <small>{login.durationLabel(request.durationMinutes)}</small>
+                    <div className="two">
+                      <Button disabled={login.busyId === request.id} onClick={() => login.approve(request)}>Onayla</Button>
+                      <Button variant="secondary" disabled={login.busyId === request.id} onClick={() => login.reject(request)}>Reddet</Button>
+                    </div>
+                  </div>
                 </li>
               ))}
+              {items.map((item) => {
+                const [label, Icon] = TYPES[item.type] || ['Bildirim', Bell];
+                return (
+                  <li key={item.id} data-new={!item.readAt || undefined}>
+                    <button type="button" className="nb" onClick={() => handleRead([item])}>
+                      <Icon {...ic} />
+                      <span>
+                        <b>{item.title}</b>
+                        {item.body && <small>{item.body}</small>}
+                        <small>{label}, <time dateTime={item.createdAt}>{formatTime(item.createdAt)}</time></small>
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
-          )}
-
-          <p className="edge-notifications-foot">
-            Okunan bildirimler 3 saat sonra otomatik silinir.
-          </p>
-        </div>
-      )}
-    </div>
+            {count === 0 && items.length === 0
+              ? <p className="soft none"><BellOff size={22} strokeWidth={1.5} aria-hidden />Henüz bildirim yok</p>
+              : <p className="soft nfoot">Okunan bildirimler 3 saat sonra otomatik silinir.</p>}
+          </motion.div>
+        )}
+      </AnimatePresence>
+      <ConfirmDialog
+        open={asking}
+        title="Bütün bildirimler silinsin mi?"
+        message={`${items.length} bildirim silinir. Bu işlem geri alınamaz.`}
+        confirmLabel="Bildirimleri sil"
+        onConfirm={handleClearAll}
+        onCancel={() => setAsking(false)}
+      />
+    </>
   );
 }

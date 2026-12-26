@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { saleApi } from '../../../lib/saleApi';
 import Keypad from '../Keypad';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from '../ui/SaleModal';
+import { Button, Head } from '../../ui/ui';
 
 export default function AmountChangeModal({
   product, additionId, onClose, onUpdated, onError,
 }) {
   const [newAmount, setNewAmount] = useState(String(product.amount));
   const [loading, setLoading] = useState(false);
+  useEscapeClose(loading ? undefined : onClose);
 
   const parsedAmount = parseInt(newAmount, 10);
   const isValid = Number.isFinite(parsedAmount) && parsedAmount >= 0;
@@ -45,36 +47,13 @@ export default function AmountChangeModal({
   }, [additionId, canSubmit, newAmount, onClose, onError, onUpdated, product.id]);
 
   return (
-    <SaleModalOverlay onClose={onClose} className="max-w-sm" zIndex="z-[55]">
-      <SaleModalHeader title="Adet değiştir" subtitle={product.name} onClose={onClose} />
-      <SaleModalBody>
-        <div className="mb-4 rounded-lg p-3 text-center font-mono text-3xl tracking-wider text-[var(--sale-fg)]">
-          {isValid ? parsedAmount : '—'}
-        </div>
-        <Keypad
-          value={newAmount}
-          onValueChange={setNewAmount}
-          integerOnly
-          disabled={loading}
-          onEnter={handleSubmit}
-        />
-        {isValid && parsedAmount === 0 && (
-          <p className="mt-3 text-center text-xs text-[var(--sale-fg-muted)]">
-            0 girilirse ürün adisyondan kaldırılır.
-          </p>
-        )}
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onClose} className={saleBtn.ghost}>Vazgeç</button>
-        <button
-          type="button"
-          onClick={handleSubmit}
-          disabled={!canSubmit}
-          className={saleBtn.primary}
-        >
-          {loading ? 'Kaydediliyor…' : 'Adeti değiştir'}
-        </button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+    <>
+      <Head title="Adet değiştir" sub={product.name} back={onClose} />
+      <div className="pb">
+        <div className="due"><b className="due-n num" data-type="" aria-live="polite">{isValid ? parsedAmount : 0}</b>{parsedAmount === 0 && <small>0 girilirse ürün adisyondan kaldırılır</small>}</div>
+        <Keypad value={newAmount} onValueChange={setNewAmount} integerOnly disabled={loading} onEnter={handleSubmit} />
+      </div>
+      <footer className="pf"><Button size="lg" variant={parsedAmount === 0 ? 'danger' : 'primary'} loading={loading} disabled={!canSubmit} onClick={handleSubmit}>{parsedAmount === 0 ? 'Ürünü kaldır' : 'Adedi değiştir'}</Button></footer>
+    </>
   );
 }

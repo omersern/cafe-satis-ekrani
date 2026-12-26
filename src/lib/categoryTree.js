@@ -69,19 +69,6 @@ export function getProductsForCategory(products, categories, categoryId, activeP
     .sort(compareProducts);
 }
 
-export function resolveInitialSelection(categories) {
-  const roots = getRootCategories(categories);
-  if (!roots.length) return { parentId: null, categoryId: null };
-
-  const firstRoot = roots[0];
-  const children = getChildCategories(categories, firstRoot.id);
-  if (children.length > 0) {
-    return { parentId: firstRoot.id, categoryId: firstRoot.id };
-  }
-
-  return { parentId: null, categoryId: firstRoot.id };
-}
-
 export function getCategoryLabel(categories, categoryId) {
   const cat = categories.find((c) => Number(c.id) === Number(categoryId));
   if (!cat) return '';

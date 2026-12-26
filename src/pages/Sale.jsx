@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Cart from '../components/sale/Cart';
+import { useLocation } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
+import { ChevronRight, Layers, Plus, ReceiptText } from 'lucide-react';
+import { Badge } from '@/components/arc/badge/badge';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import Cart, { SessionSection } from '../components/sale/Cart';
 import SaleOverlayLoader from '../components/sale/SaleOverlayLoader';
 import KitchenView from '../components/sale/KitchenView';
 import NetworkAlert from '../components/sale/NetworkAlert';
 import PaymentModal from '../components/sale/PaymentModal';
-import ProductGrid from '../components/sale/ProductGrid';
-import SaleToolbar from '../components/sale/SaleToolbar';
+import ProductGrid, { isBundleProduct } from '../components/sale/ProductGrid';
 import TablesView from '../components/sale/TablesView';
-import TransferTableModal from '../components/sale/modals/TransferTableModal';
 import OperationHistoryModal from '../components/sale/modals/OperationHistoryModal';
 import VariantModal from '../components/sale/VariantModal';
 import BundleModal from '../components/sale/BundleModal';
 import AdditionSettingsModal from '../components/sale/modals/AdditionSettingsModal';
-import CreateNewAdditionModal from '../components/sale/modals/CreateNewAdditionModal';
 import CustomerModal from '../components/sale/modals/CustomerModal';
 import EditAdditionModal from '../components/sale/modals/EditAdditionModal';
 import OpenAdditionsModal from '../components/sale/modals/OpenAdditionsModal';
@@ -25,6 +27,7 @@ import ConfirmDialog from '../components/sale/ui/ConfirmDialog';
 import SaleToast from '../components/sale/ui/SaleToast';
 import { useLoginRequests } from '../components/sale/LoginRequestsNotifier';
 import SessionActionsModal from '../components/SessionActionsModal';
+import { Button, Head, Loading, Money, buzz, ic, keyBelongsToTarget, mob, mt, pull, sm, tl } from '../components/ui/ui';
 import useNetworkStatus from '../hooks/useNetworkStatus';
 import useSaleLoading from '../hooks/useSaleLoading';
 import { purgeLegacyDraftKeys } from '../lib/additionFormat';
@@ -35,11 +38,11 @@ import { ADDITION_PERMISSIONS, TABLE_PERMISSIONS, TABLE_TIMER_PERMISSIONS } from
 import { usePermissions } from '../hooks/usePermissions';
 import {
   endSession,
+  extendSession,
   filterTariffsByServiceType,
   getPaymentPermission,
   getTablesState,
   listActiveSessions,
-  listComputers,
   listTableTimers,
   listTariffs,
   startTableTimer,
@@ -48,85 +51,53 @@ import {
 import { isTimerTable } from '../lib/stationTypes';
 import { saleApi, saleApiJson } from '../lib/saleApi';
 import { loadSaleCatalog, refreshSaleCatalog, readSaleCatalogCache } from '../lib/saleCatalog';
-import {
-  getChildCategories,
-  getProductsForCategory,
-  getRootCategories,
-  resolveInitialSelection,
-} from '../lib/categoryTree';
-import { useAuth } from '../context/AuthContext';
+import { indexTimers, toTables } from '../lib/tableState';
+import { getTableAdditionId } from '../lib/tableTransfer';
 
-/** Toolbar oturum/sayaç göstergesi — süre tiklerini sayma, sadece var/yok durumu. */
-function stationToolbarFingerprint(station) {
-  if (!station) return '';
-  const deviceType = String(station.deviceType || station.device_type || '').toLowerCase();
-  const session = station.session;
-  const sessionKey = session
-    ? String(session.id ?? session.sessionId ?? session.machineId ?? '1')
-    : '';
-  const timer = station.timer;
-  const timerKey = timer
-    ? `${timer.additionId ?? ''}:${timer.startedAt ?? ''}:${timer.pausedAt ?? '0'}`
-    : '';
-  return `${deviceType}|${sessionKey}|${timerKey}|${station.machineId ?? ''}`;
-}
-
-function mergeSelectedStationSnapshot(current, { computer, session, timer }) {
-  if (!current) return current;
-  const next = {
-    ...current,
-    ...(computer || {}),
-    session: session ?? null,
-    timer: timer ?? null,
-  };
-  if (stationToolbarFingerprint(current) === stationToolbarFingerprint(next)) {
-    return current;
-  }
-  return next;
-}
+const VIEWS = ['hizli-satis', 'masalar', 'mutfak'];
+const EMPTY_CATALOG = {
+  categories: [], products: [], variantGroups: [], variants: [], bundleGroups: [], bundleOptions: [], bundleFixedItems: [], paymentMethods: [],
+};
+const viewMotion = {
+  enter: (direction) => ({ opacity: 0, x: 56 * direction }),
+  show: { opacity: 1, x: 0 },
+  leave: (direction) => ({ opacity: 0, x: -32 * direction, transition: { duration: mt.duration.exit } }),
+};
 
 export default function Sale() {
-  const { staff } = useAuth();
-  const bootCatalog = readSaleCatalogCache();
-  const bootSelection = bootCatalog?.categories?.length
-    ? resolveInitialSelection(bootCatalog.categories)
-    : { parentId: null, categoryId: null };
-  const [userName, setUserName] = useState('');
-  const [currentView, setCurrentView] = useState('hizli-satis');
+  const location = useLocation();
+  const [currentView, setView] = useState(location.state?.view || VIEWS[0]);
+  const direction = useRef(1);
   const [pendingKitchenOrders, setPendingKitchenOrders] = useState(0);
   const [isEditMode, setIsEditMode] = useState(false);
   const [tableInfo, setTableInfo] = useState(null);
   const [selectedStation, setSelectedStation] = useState(null);
 
-  const [categories, setCategories] = useState(bootCatalog?.categories || []);
-  const [allProducts, setAllProducts] = useState(bootCatalog?.products || []);
-  const [products, setProducts] = useState(
-    bootCatalog
-      ? getProductsForCategory(bootCatalog.products, bootCatalog.categories, bootSelection.categoryId, bootSelection.parentId)
-      : [],
-  );
-  const [activeCategoryId, setActiveCategoryId] = useState(bootSelection.categoryId);
-  const [activeParentId, setActiveParentId] = useState(bootSelection.parentId);
-  const [variantGroups, setVariantGroups] = useState(bootCatalog?.variantGroups || []);
-  const [variants, setVariants] = useState(bootCatalog?.variants || []);
-  const [bundleGroups, setBundleGroups] = useState(bootCatalog?.bundleGroups || []);
-  const [bundleOptions, setBundleOptions] = useState(bootCatalog?.bundleOptions || []);
-  const [bundleFixedItems, setBundleFixedItems] = useState(bootCatalog?.bundleFixedItems || []);
-  const [paymentMethods, setPaymentMethods] = useState(bootCatalog?.paymentMethods || []);
-  const [focusedProductId, setFocusedProductId] = useState(null);
-  const focusedProductTimerRef = useRef(null);
-  const searchOriginCategoryRef = useRef(null);
+  const [catalog, setCatalog] = useState(() => readSaleCatalogCache() || EMPTY_CATALOG);
+  const [catalogReady, setCatalogReady] = useState(() => Boolean(readSaleCatalogCache()));
 
   const [cart, setCart] = useState(null);
+  const [switching, setSwitching] = useState(false);
   const cartRef = useRef(null);
   const getAdditionDetailsRef = useRef(null);
   const additionDetailsInFlightRef = useRef(null);
   const lastAdditionDetailsRef = useRef(null);
   const additionDetailsVersionRef = useRef(0);
   const tariffListRef = useRef({ at: 0, list: [] });
-  cartRef.current = cart;
   const [activeModal, setActiveModal] = useState(null);
   const [modalData, setModalData] = useState({});
+  const [sheet, setSheet] = useState(false); // yalnızca telefon: panel alttan açık mı
+  const [moving, setMoving] = useState(null);
+  const paneRef = useRef(null);
+
+  // Ekran hemen değişir, sunucu istekleri sırayla gider. Henüz gitmemiş işler Map'lerde birikir.
+  const tailRef = useRef(Promise.resolve());
+  const pendingRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const addJobs = useRef(new Map());
+  const amountJobs = useRef(new Map());
+  const [pendingAdds, setPendingAdds] = useState(() => new Map());
+  const [pendingAmounts, setPendingAmounts] = useState(() => new Map());
 
   useEffect(() => {
     // Ödeme ekranı ilk kez açıldığında izin isteği beklemesin.
@@ -139,13 +110,15 @@ export default function Sale() {
   const [managedTimer, setManagedTimer] = useState(null);
   const [tablesRevision, setTablesRevision] = useState(0);
   const refreshStationSeqRef = useRef(0);
-  const toolbarActionsRef = useRef({});
 
   const { hasPermission, refreshPermissions } = usePermissions();
   const canApplyDiscount = hasPermission(ADDITION_PERMISSIONS.DISCOUNT);
   const canStartTimer = hasPermission(TABLE_TIMER_PERMISSIONS.START);
   const canStopTimer = hasPermission(TABLE_TIMER_PERMISSIONS.STOP);
   const canMoveTables = hasPermission(TABLE_PERMISSIONS.TRANSFER);
+  const login = useLoginRequests();
+  const networkStatus = useNetworkStatus();
+  const isApiLoading = useSaleLoading();
 
   useEffect(() => {
     refreshPermissions();
@@ -161,17 +134,17 @@ export default function Sale() {
       tariffListRef.current = { at: Date.now(), list: response?.data || [] };
     }).catch(() => {});
   }, []);
-  const networkStatus = useNetworkStatus();
-  const isApiLoading = useSaleLoading();
 
-  const clearToast = useCallback(() => setToast(null), []);
-  const showError = useCallback((text) => {
-    setToast({ text: String(text), tone: 'error' });
+  const setCurrentView = useCallback((next) => {
+    setView((current) => {
+      direction.current = VIEWS.indexOf(next) >= VIEWS.indexOf(current) ? 1 : -1;
+      return next;
+    });
+    if (next !== 'masalar') setMoving(null);
   }, []);
-  const loginRequests = useLoginRequests({
-    onError: showError,
-    onApproved: (text) => setToast({ text, tone: 'success' }),
-  });
+  const clearToast = useCallback(() => setToast(null), []);
+  const showError = useCallback((text) => setToast({ text: String(text), tone: 'error' }), []);
+  const showNotice = useCallback((text) => setToast({ text: String(text), tone: 'success' }), []);
   const openConfirm = useCallback((config) => setConfirm(config), []);
   const closeConfirm = useCallback(() => setConfirm(null), []);
   const managedMachineId = managedSession?.computer?.machineId;
@@ -194,27 +167,30 @@ export default function Sale() {
   const selectedMachineId = selectedStation?.machineId;
   const selectedTableId = selectedStation?.cloudId || selectedStation?.id;
 
+  /** Masanın son halini getirir: { table, timer, additionId } */
+  const loadStation = useCallback(async (tableId) => {
+    const state = await getTablesState();
+    if (!state?.status) return null;
+    const table = toTables(state.data?.stations || [], state.data?.sessions || [], state.data?.additions || [])
+      .find((item) => String(item.id) === String(tableId));
+    if (!table) return null;
+    const timer = indexTimers(state.data?.timers)[tableId] || null;
+    return { table: { ...table, session: table.session || null, timer }, additionId: getTableAdditionId(table, timer) };
+  }, []);
+
   const refreshSelectedStation = useCallback(async () => {
     if (!tableInfo || !selectedTableId) return;
     const seq = ++refreshStationSeqRef.current;
     try {
-      const state = await getTablesState();
-      if (!state?.status) return;
-      if (seq !== refreshStationSeqRef.current) return;
-      const computer = (state.data?.stations || []).find((item) =>
-        String(item.cloudId || item.id) === String(selectedTableId));
-      const session = selectedMachineId
-        ? (state.data?.sessions || []).find((item) => String(item.machineId) === String(selectedMachineId))
-        : null;
-      const timers = state.data?.timers || {};
-      const timer = timers[selectedTableId] || timers[String(selectedTableId)] || null;
-      setSelectedStation((current) => mergeSelectedStationSnapshot(current, {
-        computer,
-        session,
-        timer,
-      }));
-    } catch { /* Toolbar oturum/sayaç göstergesi — sessiz yenileme */ }
-  }, [tableInfo, selectedTableId, selectedMachineId]);
+      const found = await loadStation(selectedTableId);
+      if (!found || seq !== refreshStationSeqRef.current) return;
+      setSelectedStation((current) => (current ? { ...current, ...found.table } : current));
+      // Boş masada başka bir kasa ya da giriş onayı adisyon açtıysa panele gelsin
+      if (!cartRef.current && found.additionId && !pendingRef.current) {
+        await getAdditionDetailsRef.current(found.additionId, { silent: true });
+      }
+    } catch { /* oturum göstergesi, sessiz yenileme */ }
+  }, [loadStation, tableInfo, selectedTableId]);
 
   useEffect(() => {
     if (!tableInfo || !selectedTableId) return undefined;
@@ -224,7 +200,7 @@ export default function Sale() {
       refreshTimer = setTimeout(() => {
         refreshSelectedStation();
         const additionId = cartRef.current?.addition?.id;
-        if (additionId) getAdditionDetailsRef.current?.(additionId, { silent: true });
+        if (additionId && !pendingRef.current) getAdditionDetailsRef.current?.(additionId, { silent: true });
       }, 250);
     };
     window.addEventListener('wpos:tables-refresh', onRefresh);
@@ -253,6 +229,7 @@ export default function Sale() {
 
   const getAdditionDetails = useCallback(async (additionId, { silent = false, force = false } = {}) => {
     if (!additionId) {
+      cartRef.current = null;
       setCart(null);
       await window.env.removeKey('addition_id');
       await syncTableInfoFromStore();
@@ -302,7 +279,8 @@ export default function Sale() {
       // Kapatma sonrası gelen yeni yanıt, kapatma öncesinde başlatılan eski isteği geçersiz kılar.
       if (requestVersion !== additionDetailsVersionRef.current) return;
 
-      setCart({ ...response.data, products, timer });
+      cartRef.current = { ...response.data, products, timer };
+      setCart(cartRef.current);
       lastAdditionDetailsRef.current = { key: requestKey, at: Date.now() };
       setSelectedStation((current) => (current ? { ...current, timer } : current));
       await window.env.addKey('addition_id', additionId);
@@ -355,51 +333,23 @@ export default function Sale() {
     let active = true;
     async function initialize() {
       try {
-        const catalog = readSaleCatalogCache() || await loadSaleCatalog();
+        const loaded = readSaleCatalogCache() || await loadSaleCatalog();
         if (!active) return;
+        setCatalog(loaded);
+        setCatalogReady(true);
 
-        const [username, userNameLegacy, editMode, storedAdditionId] = await Promise.all([
-          window.env.getKey('auth_username'),
-          window.env.getKey('auth_user_name'),
+        const [editMode, additionId, station] = await Promise.all([
           window.env.getKey('is_edit_mode'),
           window.env.getKey('addition_id'),
+          window.env.getKey('station_meta'),
         ]);
-        const name = username || userNameLegacy;
-
-        let additionId = storedAdditionId;
         await purgeLegacyDraftKeys();
-
-        setUserName(
-          name
-            ? String(name).toUpperCase()
-            : staff?.name
-              ? String(staff.name).toUpperCase()
-              : ''
-        );
+        if (!active) return;
         setIsEditMode(editMode === true);
-        setCategories(catalog.categories);
-        setAllProducts(catalog.products);
-        setVariantGroups(catalog.variantGroups);
-        setVariants(catalog.variants);
-        setBundleGroups(catalog.bundleGroups);
-        setBundleOptions(catalog.bundleOptions);
-        setBundleFixedItems(catalog.bundleFixedItems);
-        setPaymentMethods(catalog.paymentMethods);
-
-        if (catalog.categories.length > 0) {
-          const { parentId, categoryId } = resolveInitialSelection(catalog.categories);
-          setActiveParentId(parentId);
-          setActiveCategoryId(categoryId);
-          setProducts(getProductsForCategory(catalog.products, catalog.categories, categoryId, parentId));
-        }
-
+        setSelectedStation(station || null);
         await syncTableInfoFromStore();
-
-        if (additionId) {
-          await getAdditionDetails(additionId, { silent: true });
-        } else {
-          setCart(null);
-        }
+        if (additionId) await getAdditionDetails(additionId, { silent: true });
+        if (active && station) setTablesRevision((value) => value + 1);
       } catch (error) {
         if (active) showError(error.message || 'Veriler yüklenirken hata oluştu.');
       }
@@ -408,49 +358,12 @@ export default function Sale() {
     return () => { active = false; };
   }, [getAdditionDetails, showError, syncTableInfoFromStore]);
 
-  const refreshCatalog = useCallback(async () => {
-    try {
-      const catalog = await refreshSaleCatalog();
-      setCategories(catalog.categories);
-      setAllProducts(catalog.products);
-      setVariantGroups(catalog.variantGroups);
-      setVariants(catalog.variants);
-      setBundleGroups(catalog.bundleGroups);
-      setBundleOptions(catalog.bundleOptions);
-      setBundleFixedItems(catalog.bundleFixedItems);
-      setPaymentMethods(catalog.paymentMethods);
-
-      let categoryId = activeCategoryId;
-      let parentId = activeParentId;
-      const stillExists = catalog.categories.some((c) => String(c.id) === String(categoryId));
-      if (!stillExists && catalog.categories.length > 0) {
-        const resolved = resolveInitialSelection(catalog.categories);
-        parentId = resolved.parentId;
-        categoryId = resolved.categoryId;
-        setActiveParentId(resolved.parentId);
-        setActiveCategoryId(resolved.categoryId);
-      }
-      if (categoryId) {
-        setProducts(getProductsForCategory(catalog.products, catalog.categories, categoryId, parentId));
-      }
-    } catch {
-      // sessiz
-    }
-  }, [activeCategoryId, activeParentId]);
-
-  const catalogRefreshOnce = useRef(false);
   useEffect(() => {
-    if (catalogRefreshOnce.current || !readSaleCatalogCache()) return undefined;
-    catalogRefreshOnce.current = true;
-    refreshCatalog();
-    return undefined;
-  }, [refreshCatalog]);
-
-  useEffect(() => {
-    const handler = () => { refreshCatalog(); };
-    window.addEventListener('wpos:catalog-refresh', handler);
-    return () => window.removeEventListener('wpos:catalog-refresh', handler);
-  }, [refreshCatalog]);
+    const refreshCatalog = () => refreshSaleCatalog().then(setCatalog).catch(() => {});
+    if (readSaleCatalogCache()) refreshCatalog();
+    window.addEventListener('wpos:catalog-refresh', refreshCatalog);
+    return () => window.removeEventListener('wpos:catalog-refresh', refreshCatalog);
+  }, []);
 
   useEffect(() => {
     loadPendingKitchenOrders();
@@ -458,85 +371,31 @@ export default function Sale() {
     return () => window.removeEventListener('wpos:kitchen-refresh', loadPendingKitchenOrders);
   }, [loadPendingKitchenOrders]);
 
-  const rootCategories = useMemo(() => getRootCategories(categories), [categories]);
-  const subCategories = useMemo(
-    () => (activeParentId ? getChildCategories(categories, activeParentId) : []),
-    [categories, activeParentId],
-  );
+  const closeModal = useCallback(() => {
+    setActiveModal(null);
+    setModalData({});
+  }, []);
 
-  const selectCategory = useCallback((categoryId, parentId = null) => {
-    setActiveCategoryId(categoryId);
-    setActiveParentId(parentId);
-    setProducts(getProductsForCategory(allProducts, categories, categoryId, parentId));
-  }, [allProducts, categories]);
-
-  const handleParentClick = useCallback((parentId) => {
-    const children = getChildCategories(categories, parentId);
-    if (children.length > 0) {
-      selectCategory(parentId, parentId);
-      return;
-    }
-    selectCategory(parentId, null);
-  }, [categories, selectCategory]);
-
-  const handleSubCategoryClick = useCallback((categoryId) => {
-    selectCategory(categoryId, activeParentId);
-  }, [activeParentId, selectCategory]);
-
-  const handleFindProduct = useCallback((product) => {
-    const category = categories.find((item) => Number(item.id) === Number(product.category_id));
-    if (!category) return;
-    const parentId = category.parent_id != null && Number(category.parent_id) > 0
-      ? Number(category.parent_id)
-      : null;
-    selectCategory(category.id, parentId);
-    setFocusedProductId(product.id);
-    clearTimeout(focusedProductTimerRef.current);
-    focusedProductTimerRef.current = setTimeout(() => setFocusedProductId(null), 2600);
-  }, [categories, selectCategory]);
-
-  const rememberSearchOrigin = useCallback(() => {
-    if (!searchOriginCategoryRef.current) {
-      searchOriginCategoryRef.current = { categoryId: activeCategoryId, parentId: activeParentId };
-    }
-  }, [activeCategoryId, activeParentId]);
-
-  const clearProductSearch = useCallback(() => {
-    const origin = searchOriginCategoryRef.current;
-    searchOriginCategoryRef.current = null;
-    clearTimeout(focusedProductTimerRef.current);
-    setFocusedProductId(null);
-    if (origin?.categoryId != null) selectCategory(origin.categoryId, origin.parentId);
-  }, [selectCategory]);
-
-  useEffect(() => () => clearTimeout(focusedProductTimerRef.current), []);
-
-  const openModal = async (name, data = {}) => {
+  const openModal = useCallback(async (name, data = {}) => {
+    await tailRef.current; // sıradaki sepet işlemleri bitsin, pencere güncel tutarla açılsın
+    let next = data;
     if (name === 'payment') {
       try {
         const permission = await getPaymentPermission();
-        // Ödeme izni kapalı cihaz yine Cari'ye yazabilir; modal yalnızca Cari'yi gösterir.
-        data = { ...data, currentAccountOnly: !permission?.status || !permission.data?.enabled };
+        // Ödeme izni kapalı cihaz yine Cari'ye yazabilir; pencere yalnızca Cari'yi gösterir.
+        next = { ...data, currentAccountOnly: !permission?.status || !permission.data?.enabled };
       } catch {
         showError('Ödeme izni kontrol edilemedi. Tekrar deneyin.');
         return;
       }
     }
-    setModalData(data);
+    setModalData(next);
     setActiveModal(name);
-  };
-
-  const closeModal = () => {
-    setActiveModal(null);
-    setModalData({});
-  };
+    setSheet(true);
+  }, [showError]);
 
   useEffect(() => {
-    const payViews = new Set(['hizli-satis', 'masalar']);
     const handleSpaceToPay = (event) => {
-      const target = event.target;
-      const isTyping = target instanceof HTMLElement
-        && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName));
       if (
         event.code !== 'Space'
         || event.repeat
@@ -544,161 +403,175 @@ export default function Sale() {
         || event.ctrlKey
         || event.metaKey
         || event.altKey
-        || isTyping
-        || !payViews.has(currentView)
+        || keyBelongsToTarget(event)
+        || currentView === 'mutfak'
         || !cart?.addition?.id
         || activeModal
+        || moving
         || confirm
         || managedSession
         || managedTimer
         || isPaymentLoading
+        || document.querySelector('dialog[open],[role=menu],.npop')
       ) return;
       event.preventDefault();
       openModal('payment');
     };
     window.addEventListener('keydown', handleSpaceToPay);
     return () => window.removeEventListener('keydown', handleSpaceToPay);
-  }, [activeModal, cart?.addition?.id, confirm, currentView, isPaymentLoading, managedSession, managedTimer]);
+  }, [activeModal, cart?.addition?.id, confirm, currentView, isPaymentLoading, managedSession, managedTimer, moving, openModal]);
 
-  const handleProductClick = useCallback(async (prod) => {
-    const isBundle = prod.is_bundle === 1 || prod.is_bundle === '1' || prod.is_bundle === true;
-    let modalBundleGroups = bundleGroups;
-    let modalBundleOptions = bundleOptions;
-    let modalBundleFixedItems = bundleFixedItems;
+  /** İşi sıraya koyar; sıra boşalınca adisyon bir kez yenilenir. */
+  const enqueue = useCallback((job) => {
+    pendingRef.current += 1;
+    const refresh = async () => {
+      dirtyRef.current = false;
+      const additionId = await window.env.getKey('addition_id');
+      if (additionId) await getAdditionDetails(additionId, { silent: true, force: true });
+      setPendingAdds(new Map(addJobs.current));
+      setPendingAmounts(new Map(amountJobs.current));
+    };
+    const run = tailRef.current.then(() => runSaleTransaction(async () => {
+      try {
+        additionDetailsVersionRef.current += 1; // yoldaki eski yanıt yeni değişikliği ezmesin
+        await job(async () => { if (dirtyRef.current) await refresh(); });
+      } finally {
+        dirtyRef.current = true;
+        pendingRef.current -= 1;
+        if (!pendingRef.current) await refresh();
+      }
+    }));
+    tailRef.current = run.catch(() => {});
+    return run;
+  }, [getAdditionDetails]);
 
+  const postProduct = useCallback(async (productId, amount, selectedVariants = {}, finalPrice, note = '', bundleData = null) => {
+    const additionId = await window.env.getKey('addition_id');
+    const line = {
+      product_id: productId,
+      // Çevrimdışı adisyon ürün adını sunucudan çekemez; katalogdan taşıyoruz.
+      product_name: catalog.products.find((item) => Number(item.id) === Number(productId))?.name || null,
+      amount,
+      variants: selectedVariants,
+      final_price: finalPrice,
+      note: note || null,
+      ...(bundleData?.length ? { bundle_data: bundleData } : {}),
+    };
+    if (additionId) {
+      await saleApi('/app/addition/product/add', {
+        method: 'POST',
+        skipLoading: true,
+        body: JSON.stringify({ ...line, addition_id: additionId }),
+      });
+      return;
+    }
+    const response = await saleApi('/app/addition/create', {
+      method: 'POST',
+      skipLoading: true,
+      body: JSON.stringify({ ...line, type: 1, table_id: (await window.env.getKey('table_id')) || 0 }),
+    });
+    await window.env.addKey('addition_id', response.data.addition_id);
+  }, [catalog.products]);
+
+  const postAmount = useCallback(async (lineId, amount) => {
+    const additionId = await window.env.getKey('addition_id');
+    if (!additionId) return;
+    await saleApi('/app/addition/product/change', {
+      method: 'POST',
+      skipLoading: true,
+      body: JSON.stringify({ type: 'amount', product_id: lineId, amount, addition_id: additionId }),
+    });
+  }, []);
+
+  const handleSelectProduct = useCallback(async (...line) => {
+    try {
+      await enqueue(() => postProduct(...line));
+      closeModal();
+      if (mob()) setSheet(false);
+    } catch (error) {
+      showError(error.message);
+      throw error;
+    }
+  }, [closeModal, enqueue, postProduct, showError]);
+
+  /** Aynı ürün sepette yalın haliyle varsa adedi artar, yoksa yeni satır açılır. */
+  const addPlainProduct = (product) => {
+    const { id } = product;
+    const waiting = addJobs.current.has(id);
+    addJobs.current.set(id, (addJobs.current.get(id) || 0) + 1);
+    setPendingAdds((current) => new Map(current).set(id, (current.get(id) || 0) + 1));
+    if (waiting) return;
+    enqueue(async (refreshIfStale) => {
+      await refreshIfStale();
+      const count = addJobs.current.get(id);
+      addJobs.current.delete(id);
+      const current = cartRef.current;
+      // Masada mutfağa giden ürün hep yeni satır: gönderilmiş satırın artan adedi mutfağa düşmez.
+      const canMerge = current && (!current.table || Number(product.send_kitchen) === 0);
+      const line = canMerge && current.products.find((item) => Number(item.product_id) === Number(id)
+        && Number(item.id) !== Number(current.timer?.timeLineId)
+        && Number(item.product_price) === Number(product.sell_price)
+        && !Number(item.payed_amount) && !item.note
+        && !item.bundle_data?.length && !item.bundle_display
+        && !item.variant_display && !Object.keys(item.selected_variants || {}).length);
+      if (line) await postAmount(line.id, Number(line.amount) + count);
+      else await postProduct(id, count, {}, parseFloat(product.sell_price), '');
+    }).catch((error) => showError(error.message));
+  };
+
+  const handleProductOptions = useCallback(async (product) => {
+    const isBundle = isBundleProduct(product);
     if (isBundle) {
-      const productId = Number(prod.id);
-      const hasConfig = modalBundleGroups.some((g) => Number(g.product_id) === productId)
-        || modalBundleFixedItems.some((f) => Number(f.product_id) === productId);
+      const productId = Number(product.id);
+      const hasConfig = [...catalog.bundleGroups, ...catalog.bundleFixedItems].some((item) => Number(item.product_id) === productId);
       if (!hasConfig) {
         try {
-          const catalog = await refreshSaleCatalog();
-          modalBundleGroups = catalog.bundleGroups || [];
-          modalBundleOptions = catalog.bundleOptions || [];
-          modalBundleFixedItems = catalog.bundleFixedItems || [];
-          setBundleGroups(modalBundleGroups);
-          setBundleOptions(modalBundleOptions);
-          setBundleFixedItems(modalBundleFixedItems);
+          setCatalog(await refreshSaleCatalog());
         } catch {
           showError('Menü içeriği yüklenemedi. Katalog senkronunu deneyin.');
         }
       }
     }
+    openModal(isBundle ? 'bundle' : 'quantity', { product });
+  }, [catalog.bundleGroups, catalog.bundleFixedItems, openModal, showError]);
 
-    openModal(isBundle ? 'bundle' : 'quantity', {
-      product: prod,
-      bundleGroups: isBundle ? modalBundleGroups : undefined,
-      bundleOptions: isBundle ? modalBundleOptions : undefined,
-      bundleFixedItems: isBundle ? modalBundleFixedItems : undefined,
-    });
-  }, [bundleGroups, bundleOptions, bundleFixedItems, showError]);
-
-  const handleSelectProduct = useCallback(async (productId, amount, selectedVariants = {}, finalPrice, note = '', bundleData = null) => {
-    try {
-      const tableId = (await window.env.getKey('table_id')) || 0;
-      const payloadExtras = bundleData?.length ? { bundle_data: bundleData } : {};
-      // Çevrimdışı adisyon ürün adını sunucudan çekemez; katalogdan taşıyoruz.
-      const productName = allProducts.find((p) => p.id == productId)?.name || null;
-
-      await runSaleTransaction(async () => {
-        const additionId = await window.env.getKey('addition_id');
-        let newAdditionId = additionId;
-
-        if (additionId) {
-          await saleApi('/app/addition/product/add', {
-            method: 'POST',
-            skipLoading: true,
-            body: JSON.stringify({
-              product_id: productId,
-              product_name: productName,
-              amount,
-              addition_id: additionId,
-              variants: selectedVariants,
-              final_price: finalPrice,
-              note: note || null,
-              ...payloadExtras,
-            }),
-          });
-        } else {
-          const response = await saleApi('/app/addition/create', {
-            method: 'POST',
-            skipLoading: true,
-            body: JSON.stringify({
-              type: 1,
-              product_id: productId,
-              product_name: productName,
-              amount,
-              table_id: tableId,
-              variants: selectedVariants,
-              final_price: finalPrice,
-              note: note || null,
-              ...payloadExtras,
-            }),
-          });
-          newAdditionId = response.data.addition_id;
-          await window.env.addKey('addition_id', newAdditionId);
-        }
-        await getAdditionDetails(newAdditionId, { silent: true });
-      });
-      closeModal();
-    } catch (error) {
-      showError(error.message);
-      throw error;
+  const handleAddProduct = (product) => {
+    if (switching || isPaymentLoading) return;
+    if (isBundleProduct(product) || catalog.variantGroups.some((group) => Number(group.product_id) === Number(product.id))) {
+      handleProductOptions(product);
+      return;
     }
-  }, [getAdditionDetails, showError, closeModal, allProducts]);
+    buzz();
+    if (activeModal) closeModal();
+    addPlainProduct(product);
+  };
 
-  const handleCartItemAmountChange = useCallback(async (lineProductId, newAmount) => {
-    try {
+  const handleAmountChange = (line, amount) => {
+    const waiting = amountJobs.current.has(line.id);
+    amountJobs.current.set(line.id, amount);
+    setPendingAmounts((current) => new Map(current).set(line.id, amount));
+    if (waiting) return;
+    enqueue(async () => {
+      const target = amountJobs.current.get(line.id);
+      amountJobs.current.delete(line.id);
+      await postAmount(line.id, target);
+    }).catch((error) => showError(error.message));
+  };
+
+  const handleRemoveItem = useCallback((line) => {
+    enqueue(async () => {
       const additionId = await window.env.getKey('addition_id');
-      if (!additionId) return;
-
-      await runSaleTransaction(async () => {
-        if (newAmount <= 0) {
-          await saleApi('/app/addition/product/remove', {
-            method: 'POST',
-            skipLoading: true,
-            body: JSON.stringify({ product_id: lineProductId, addition_id: additionId }),
-          });
-        } else {
-          await saleApi('/app/addition/product/change', {
-            method: 'POST',
-            skipLoading: true,
-            body: JSON.stringify({ type: 'amount', product_id: lineProductId, amount: newAmount, addition_id: additionId }),
-          });
-        }
-        await getAdditionDetails(additionId, { silent: true });
+      await saleApi('/app/addition/product/remove', {
+        method: 'POST',
+        skipLoading: true,
+        body: JSON.stringify({ product_id: line.id, addition_id: additionId }),
       });
-    } catch (error) {
-      showError(error.message);
-    }
-  }, [getAdditionDetails, showError]);
-
-  const handleRemoveItem = useCallback((lineProductId) => {
-    openConfirm({
-      title: 'Ürünü sil',
-      message: 'Bu ürünü adisyondan kalıcı olarak silmek istediğinize emin misiniz?',
-      onConfirm: async () => {
-        closeConfirm();
-        try {
-          const additionId = await window.env.getKey('addition_id');
-          await runSaleTransaction(async () => {
-            await saleApi('/app/addition/product/remove', {
-              method: 'POST',
-              skipLoading: true,
-              body: JSON.stringify({ product_id: lineProductId, addition_id: additionId }),
-            });
-            await getAdditionDetails(additionId, { silent: true });
-          });
-        } catch (error) {
-          showError(error.message);
-        }
-      },
-    });
-  }, [getAdditionDetails, showError, openConfirm, closeConfirm]);
+    }).catch((error) => showError(error.message));
+  }, [enqueue, showError]);
 
   const clearAdditionState = useCallback(async () => {
-    setCart(null);
     setIsEditMode(false);
+    setSheet(false);
     const additionId = await window.env.getKey('addition_id');
     if (additionId) await removeSplitBillPlan(additionId);
     await window.env.removeKey('is_edit_mode');
@@ -706,16 +579,17 @@ export default function Sale() {
   }, [getAdditionDetails]);
 
   const handleLeaveTable = useCallback(async () => {
+    await tailRef.current;
+    additionDetailsVersionRef.current += 1;
+    lastAdditionDetailsRef.current = null;
+    cartRef.current = null;
     setCart(null);
     setIsEditMode(false);
-    await window.env.removeKey('table_id');
-    await window.env.removeKey('table_id_name');
-    await window.env.removeKey('table_category_name');
-    await window.env.removeKey('addition_id');
-    await window.env.removeKey('station_meta');
-    await window.env.removeKey('is_edit_mode');
     setTableInfo(null);
     setSelectedStation(null);
+    setSheet(false);
+    await Promise.all(['table_id', 'table_id_name', 'table_category_name', 'addition_id', 'station_meta', 'is_edit_mode']
+      .map((key) => window.env.removeKey(key)));
   }, []);
 
   const handleCancelAddition = useCallback(() => {
@@ -735,8 +609,9 @@ export default function Sale() {
 
     if (isEditMode) {
       openConfirm({
-        title: 'Adisyonu iptal et',
-        message: 'Bu düzenlenen adisyon iptal edilecek ve ürünler/ödemeler kaldırılacak.',
+        title: `Adisyon ${cart.addition.id} iptal edilsin mi?`,
+        message: 'Düzenlediğiniz adisyonun ürünleri ve ödemeleri de kaldırılır.',
+        confirmLabel: 'Adisyonu iptal et',
         onConfirm: async () => {
           closeConfirm();
           try {
@@ -754,8 +629,9 @@ export default function Sale() {
     }
 
     openConfirm({
-      title: 'Adisyonu sil',
-      message: 'Bu adisyon (ödemeler dahil) kalıcı olarak silinecek. Emin misiniz?',
+      title: `Adisyon ${cart.addition.id} silinsin mi?`,
+      message: 'Ürünler ve alınan ödemeler de silinir. Bu işlem geri alınamaz.',
+      confirmLabel: 'Adisyonu sil',
       onConfirm: async () => {
         closeConfirm();
         try {
@@ -773,10 +649,10 @@ export default function Sale() {
 
   const handleExitEditMode = useCallback(() => {
     openConfirm({
-      title: 'Düzenlemeyi bırak',
-      message: 'Adisyon eski haline geri yüklenecek. Emin misiniz?',
+      title: 'Eski haline döndürülsün mü?',
+      message: 'Yaptığınız değişiklikler kaybolur, adisyon yeniden kapanır.',
       tone: 'primary',
-      confirmLabel: 'Evet, geri yükle',
+      confirmLabel: 'Eski haline döndür',
       onConfirm: async () => {
         closeConfirm();
         try {
@@ -793,19 +669,6 @@ export default function Sale() {
     });
   }, [clearAdditionState, showError, openConfirm, closeConfirm]);
 
-  // Masa seçildiğinde station_meta → seçili istasyon (masa tipi "Masayı Aç" için).
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      const meta = await window.env.getKey('station_meta');
-      if (!active) return;
-      setSelectedStation(meta || null);
-    })();
-    return () => {
-      active = false;
-    };
-  }, [tableInfo]);
-
   const activateTableFromGrid = useCallback(async (table, timer = null, { loadAddition = true } = {}) => {
     const categoryName = table.categoryName || 'Genel';
     const station = {
@@ -820,8 +683,10 @@ export default function Sale() {
       session: table.session || null,
       timer: timer || null,
     };
+    const additionId = timer?.additionId || table.additions?.[0]?.id || null;
     // Arayüzü ve cloud isteğini localStorage yazımını bekletmeden güncelle.
     void Promise.all([
+      additionId ? window.env.addKey('addition_id', additionId) : window.env.removeKey('addition_id'),
       window.env.addKey('table_id', table.id),
       window.env.addKey('table_id_name', table.name),
       window.env.addKey('table_category_name', categoryName),
@@ -833,7 +698,11 @@ export default function Sale() {
       timer: timer || null,
     });
     setTableInfo({ name: table.name, category: categoryName });
-    const additionId = timer?.additionId || table.additions?.[0]?.id || null;
+    if (String(cartRef.current?.addition?.id) !== String(additionId)) {
+      lastAdditionDetailsRef.current = null;
+      cartRef.current = null;
+      setCart(null);
+    }
     if (loadAddition && additionId) {
       await getAdditionDetails(additionId, { silent: true });
     } else if (loadAddition) {
@@ -842,8 +711,30 @@ export default function Sale() {
     return additionId;
   }, [getAdditionDetails]);
 
-  const handleTableDoubleClick = useCallback(async (table, timer = null) => {
+  /** Masalar ekranında seçim. false dönerse seçim geri alınır. */
+  const handleSelectTable = async (table, timer) => {
+    if (isPaymentLoading) return false;
+    closeModal();
+    setSheet(true);
+    setSwitching(true);
     try {
+      await tailRef.current;
+      setIsEditMode(false);
+      await window.env.removeKey('is_edit_mode');
+      await activateTableFromGrid(table, timer);
+    } finally {
+      setSwitching(false);
+    }
+    return true;
+  };
+
+  const handleTableDoubleClick = useCallback(async (table, timer = null) => {
+    if (isPaymentLoading) return;
+    try {
+      closeModal();
+      await tailRef.current;
+      setIsEditMode(false);
+      await window.env.removeKey('is_edit_mode');
       const machineId = table.machineId || table.session?.machineId;
       const hasOpenSession = Boolean(
         table.session
@@ -926,17 +817,13 @@ export default function Sale() {
     } catch (error) {
       showError(error.message || 'İşlem başarısız.');
     }
-  }, [activateTableFromGrid, canStartTimer, canStopTimer, getAdditionDetails, openModal, showError]);
+  }, [activateTableFromGrid, canStartTimer, canStopTimer, closeModal, getAdditionDetails, isPaymentLoading, openModal, showError]);
 
   const handleTableTransferred = useCallback(async (data) => {
     const table = data?.table;
     if (!table) return;
-    await window.env.addKey('table_id', table.id);
-    await window.env.addKey('table_id_name', table.name);
     const categoryName = table.category_name || 'Genel';
-    await window.env.addKey('table_category_name', categoryName);
-    setTableInfo({ name: table.name, category: categoryName });
-    let targetStation = {
+    let station = {
       id: table.id,
       cloudId: table.id,
       name: table.name,
@@ -947,33 +834,26 @@ export default function Sale() {
       timer: null,
     };
     try {
-      const [computerRes, sessionRes, timerRes] = await Promise.all([
-        listComputers(),
-        listActiveSessions(),
-        listTableTimers(),
-      ]);
-      const computer = (computerRes?.data || []).find(
-        (item) => Number(item.cloudId || item.id) === Number(table.id)
-      );
-      const session = computer?.machineId
-        ? (sessionRes?.data || []).find((item) => String(item.machineId) === String(computer.machineId))
-        : null;
-      const timers = timerRes?.data || {};
-      const timer = timers[table.id] || timers[String(table.id)] || null;
-      if (computer) targetStation = { ...computer, session: session || null, timer };
+      station = (await loadStation(table.id))?.table || station;
     } catch {
       // Taşıma tamamlandı; periyodik masa yenilemesi hedef cihaz bilgisini tamamlar.
     }
-    await window.env.addKey('station_meta', targetStation);
-    setSelectedStation(targetStation);
-    if (data?.addition_id) await window.env.addKey('addition_id', data.addition_id);
+    await Promise.all([
+      window.env.addKey('table_id', table.id),
+      window.env.addKey('table_id_name', table.name),
+      window.env.addKey('table_category_name', categoryName),
+      window.env.addKey('station_meta', station),
+      window.env.removeKey('is_edit_mode'),
+    ]);
+    closeModal();
+    setIsEditMode(false);
+    setTableInfo({ name: table.name, category: categoryName });
+    setSelectedStation(station);
     const additionId = data?.addition_id || await window.env.getKey('addition_id');
-    if (additionId) {
-      await getAdditionDetails(additionId, { silent: true });
-    }
-    setToast({ text: `${categoryName} / ${table.name} masasına taşındı`, tone: 'success' });
+    if (additionId) await getAdditionDetails(additionId, { silent: true, force: true });
+    showNotice(`${categoryName}, ${table.name} masasına taşındı`);
     setTablesRevision((value) => value + 1);
-  }, [getAdditionDetails]);
+  }, [closeModal, getAdditionDetails, loadStation, showNotice]);
 
   const handlePaymentSuccess = useCallback(async (isClosed) => {
     if (isClosed) {
@@ -988,47 +868,99 @@ export default function Sale() {
       return;
     }
     const additionId = await window.env.getKey('addition_id');
-    if (additionId) {
-      await getAdditionDetails(additionId, { silent: true });
-    }
+    if (additionId) await getAdditionDetails(additionId, { silent: true, force: true });
   }, [handleLeaveTable, getAdditionDetails, closeModal]);
 
   const handleKitchenSend = useCallback(async () => {
-    if (!cart?.addition?.id) return;
+    const additionId = cart?.addition?.id;
+    if (!additionId) return;
     try {
+      await tailRef.current;
       await runSaleTransaction(async () => {
         const response = await saleApi('/app/kitchen/send', {
           method: 'POST',
           skipLoading: true,
-          body: JSON.stringify({ addition_id: cart.addition.id }),
+          body: JSON.stringify({ addition_id: additionId }),
         });
-        if (response.status && response.sent_count > 0) {
-          if (response.should_print) {
-            await saleApi('/app/kitchen/print', {
-              method: 'POST',
-              skipLoading: true,
-              body: JSON.stringify({ addition_id: cart.addition.id }),
-            });
-          }
-          loadPendingKitchenOrders();
-        } else {
+        if (!(response.status && response.sent_count > 0)) {
           showError('Mutfağa gönderilecek yeni ürün yok.');
+          return;
         }
+        if (response.should_print) {
+          await saleApi('/app/kitchen/print', {
+            method: 'POST',
+            skipLoading: true,
+            body: JSON.stringify({ addition_id: additionId }),
+          });
+        }
+        showNotice('Mutfağa gönderildi');
+        loadPendingKitchenOrders();
       });
     } catch (error) {
       showError(error.message);
     }
-  }, [cart, showError, loadPendingKitchenOrders]);
+  }, [cart?.addition?.id, loadPendingKitchenOrders, showError, showNotice]);
+
+  const handlePrint = async () => {
+    try {
+      await tailRef.current;
+      await saleApi('/app/addition/print', {
+        method: 'POST',
+        body: JSON.stringify({ addition_id: cart.addition.id }),
+        skipLoading: true,
+      });
+      showNotice('Fiş yazıcıya gönderildi');
+    } catch (error) {
+      showError(error.message || 'Yazdırma emri gönderilemedi.');
+    }
+  };
 
   const handleSelectAddition = useCallback(async (additionId, editMode = false) => {
-    if (editMode) setIsEditMode(true);
-    else {
-      setIsEditMode(false);
-      await window.env.removeKey('is_edit_mode');
+    closeModal();
+    setSwitching(true);
+    try {
+      await handleLeaveTable(); // önceki masanın adı yeni adisyona yapışmasın
+      if (editMode) {
+        setIsEditMode(true);
+        await window.env.addKey('is_edit_mode', true);
+      }
+      await getAdditionDetails(additionId, { silent: true });
+      setCurrentView('hizli-satis');
+      setSheet(true);
+      const tableId = cartRef.current?.table?.id;
+      const station = tableId ? (await loadStation(tableId).catch(() => null))?.table : null;
+      if (station) {
+        setSelectedStation(station);
+        await window.env.addKey('station_meta', station);
+      }
+    } finally {
+      setSwitching(false);
     }
-    await getAdditionDetails(additionId, { silent: true });
-    setCurrentView('hizli-satis');
-  }, [getAdditionDetails]);
+  }, [closeModal, getAdditionDetails, handleLeaveTable, loadStation, setCurrentView]);
+
+  const handleCreateAddition = async () => {
+    try {
+      await tailRef.current;
+      const response = await saleApi('/app/addition/createOther', { method: 'GET' });
+      await handleSelectAddition(response.data.addition_id);
+      showNotice(`Adisyon ${response.data.addition_id} açıldı`);
+      if (mob()) setSheet(false);
+    } catch (error) {
+      showError(error.message);
+    }
+  };
+
+  const handleExtend = async (options) => {
+    try {
+      const response = await extendSession(selectedStation.session.machineId || selectedMachineId, options);
+      if (!response?.status) throw new Error(response?.message || 'Süre eklenemedi');
+      showNotice(options.unlimited ? 'Süre sınırsız oldu' : `${options.additionalMinutes} dakika eklendi`);
+      if (cart?.addition?.id) await getAdditionDetails(cart.addition.id, { silent: true, force: true });
+      setTablesRevision((value) => value + 1);
+    } catch (error) {
+      showError(error.message || 'Süre eklenemedi');
+    }
+  };
 
   const canTransferTable = Boolean(
     canMoveTables
@@ -1038,325 +970,368 @@ export default function Sale() {
   const canTransferToTable = Boolean(
     cart?.addition?.id && !tableInfo && cart.products?.length > 0,
   );
-  const hasActiveTableSession = useMemo(
-    () => Boolean(cart?.timer || selectedStation?.timer || selectedStation?.session),
-    [
-      Boolean(cart?.timer),
-      Boolean(selectedStation?.timer),
-      Boolean(selectedStation?.session),
-    ],
-  );
-  const timerActionLabel = useMemo(() => {
-    if (!tableInfo || !isTimerTable(selectedStation)) return null;
-    if (hasActiveTableSession) return canStopTimer ? 'Oturumu yönet' : null;
-    return canStartTimer ? 'Masayı aç' : null;
-  }, [
-    tableInfo,
-    hasActiveTableSession,
-    canStartTimer,
-    canStopTimer,
-    selectedStation?.deviceType,
-    selectedStation?.device_type,
-  ]);
+  const hasActiveTableSession = Boolean(cart?.timer || selectedStation?.timer || selectedStation?.session);
+  let timerActionLabel = null;
+  if (tableInfo && isTimerTable(selectedStation)) {
+    if (hasActiveTableSession) timerActionLabel = canStopTimer ? 'Oturumu yönet' : null;
+    else timerActionLabel = canStartTimer ? 'Masayı aç' : null;
+  }
 
-  toolbarActionsRef.current = {
-    cart,
-    selectedStation,
-    openModal,
-    setManagedSession,
-    setManagedTimer,
+  const handleTimerAction = () => {
+    const timer = cart?.timer || selectedStation?.timer;
+    if (selectedStation?.session) setManagedSession({ computer: selectedStation, session: selectedStation.session });
+    else if (timer) setManagedTimer({ ...selectedStation, id: selectedTableId, timer });
+    else openModal('startTable');
   };
 
-  const handleToolbarTransfer = useCallback(() => {
-    toolbarActionsRef.current.openModal('transferTable');
-  }, []);
-
-  const handleToolbarTimer = useCallback(() => {
-    const {
-      cart: liveCart,
-      selectedStation: liveStation,
-      openModal: open,
-      setManagedSession: setSession,
-      setManagedTimer: setTimer,
-    } = toolbarActionsRef.current;
-    const timer = liveCart?.timer || liveStation?.timer;
-    if (timer) {
-      if (liveStation?.session) {
-        setSession({ computer: liveStation, session: liveStation.session });
-      } else {
-        setTimer({
-          ...liveStation,
-          id: liveStation.cloudId || liveStation.id,
-          timer,
-        });
+  const startMove = (value) => {
+    closeModal();
+    setSheet(false);
+    setCurrentView('masalar');
+    setMoving(value);
+  };
+  const handleMove = () => startMove({
+    additionId: cart.addition.id,
+    source: tableInfo
+      ? {
+        id: cart.table?.id || selectedTableId,
+        name: tableInfo.name,
+        deviceType: selectedStation?.deviceType || null,
+        session: selectedStation?.session || null,
+        timer: cart.timer || selectedStation?.timer || null,
       }
-    } else {
-      open('startTable');
-    }
-  }, []);
+      : { id: null, name: cart.addition.name || 'Hızlı satış' },
+  });
 
-  const cartTotals = useMemo(() => computeCartTotals(cart), [cart]);
+  // Telefonda geri tuşu: önce panelin içinde geri, sonra paneli kapat
+  const goBack = useRef(null);
+  goBack.current = () => {
+    if (isPaymentLoading) return true;
+    if (activeModal) { closeModal(); return true; }
+    setSheet(false);
+    return false;
+  };
+  useEffect(() => {
+    if (!sheet || !mob()) return undefined;
+    let popped = false;
+    window.history.pushState({ pane: 1 }, '');
+    const onPop = () => {
+      if (goBack.current()) window.history.pushState({ pane: 1 }, '');
+      else popped = true;
+    };
+    window.addEventListener('popstate', onPop);
+    return () => {
+      window.removeEventListener('popstate', onPop);
+      if (!popped && window.history.state?.pane) window.history.back();
+    };
+  }, [sheet]);
 
-  return (
-    <div className="sale-shell sale-win11-shell flex h-full min-h-0 flex-col overflow-hidden">
-      <SaleToolbar
-        currentView={currentView}
-        setCurrentView={setCurrentView}
-        pendingKitchenOrders={pendingKitchenOrders}
-        pendingLoginRequests={loginRequests.requests.length}
-        tableName={tableInfo?.name ?? null}
-        tableCategory={tableInfo?.category ?? null}
-        onLeaveTable={tableInfo ? handleLeaveTable : null}
-        canTransfer={canTransferTable}
-        onTransferTable={handleToolbarTransfer}
-        timerActionLabel={timerActionLabel}
-        onTimerAction={tableInfo ? handleToolbarTimer : null}
-      />
+  const shownCart = useMemo(() => (cart && pendingAmounts.size ? {
+    ...cart,
+    products: cart.products.map((line) => (pendingAmounts.has(line.id) ? { ...line, amount: pendingAmounts.get(line.id) } : line)),
+  } : cart), [cart, pendingAmounts]);
+  const cartTotals = useMemo(() => computeCartTotals(shownCart), [shownCart]);
+  const counts = useMemo(() => {
+    const map = new Map();
+    const add = (id, amount) => map.set(Number(id), (map.get(Number(id)) || 0) + Number(amount));
+    shownCart?.products.forEach((line) => { if (Number(line.id) !== Number(cart.timer?.timeLineId)) add(line.product_id, line.amount); });
+    pendingAdds.forEach((amount, id) => add(id, amount));
+    return map;
+  }, [cart, shownCart, pendingAdds]);
+  const itemCount = [...counts.values()].reduce((sum, amount) => sum + amount, 0);
 
-      <NetworkAlert networkStatus={networkStatus} />
+  const addition = cart?.addition || null;
+  const cartTitle = addition?.name || tableInfo?.name || (isEditMode ? 'Düzenleme' : 'Hızlı satış');
+  const refreshCart = (id) => getAdditionDetails(id, { silent: true, force: true });
+  const isPc = selectedStation?.deviceType === 'pc';
+  const startPanel = (props) => (
+    <StartTableModal
+      key={selectedTableId}
+      tableId={selectedTableId}
+      tableName={tableInfo?.name || selectedStation.name}
+      deviceType={selectedStation.deviceType || null}
+      isPc={isPc}
+      onError={showError}
+      onStarted={async (additionId) => {
+        closeModal();
+        if (additionId) await getAdditionDetails(additionId, { force: true });
+        setTablesRevision((value) => value + 1);
+        showNotice(`${tableInfo?.name || 'Masa'} açıldı`);
+      }}
+      {...props}
+    />
+  );
 
-      <div className="pointer-events-none fixed inset-x-0 top-14 z-[56] flex justify-center px-4">
-        <SaleToast
-          message={toast?.text}
-          tone={toast?.tone}
-          onDismiss={clearToast}
-          className="pointer-events-auto w-full max-w-md"
-        />
-      </div>
-
-      <SaleOverlayLoader open={isApiLoading} />
-
-      <div className="sale-win11-layout relative flex min-h-0 flex-1 flex-col overflow-hidden lg:flex-row">
-        <main className="sale-win11-main min-h-0 flex-1 overflow-y-auto">
-          {currentView === 'hizli-satis' && (
-            <ProductGrid
-              rootCategories={rootCategories}
-              subCategories={subCategories}
-              products={products}
-              activeParentId={activeParentId}
-              activeCategoryId={activeCategoryId}
-              onParentClick={handleParentClick}
-              onSubCategoryClick={handleSubCategoryClick}
-              onProductClick={handleProductClick}
-              onOpenAdditions={() => openModal('openAdditions')}
-              onCreateNewAddition={() => openModal('createNewAddition')}
-              onEditAddition={() => openModal('editAddition')}
-              variantGroups={variantGroups}
-              bundleGroups={bundleGroups}
-              tableInfo={tableInfo}
-              allProducts={allProducts}
-              focusedProductId={focusedProductId}
-              onFindProduct={handleFindProduct}
-              onSearchStart={rememberSearchOrigin}
-              onSearchClear={clearProductSearch}
-            />
-          )}
-          {currentView === 'masalar' && (
-            <TablesView
-              getAdditionDetails={getAdditionDetails}
-              setCurrentView={setCurrentView}
-              onError={showError}
-              onTransferred={handleTableTransferred}
-              canMoveTables={canMoveTables}
-              focusTableId={tableInfo ? (selectedStation?.cloudId || selectedStation?.id || cart?.table?.id) : null}
-              focusCategoryName={tableInfo?.category ?? null}
-              loginRequests={loginRequests.requests}
-              loginRequestBusyId={loginRequests.busyId}
-              onApproveLoginRequest={async (request) => {
-                await loginRequests.approve(request);
-                setTablesRevision((value) => value + 1);
-              }}
-              onRejectLoginRequest={async (request) => {
-                await loginRequests.reject(request);
-                setTablesRevision((value) => value + 1);
-              }}
-              refreshKey={tablesRevision}
-              loginRequestDurationLabel={loginRequests.durationLabel}
-              onManageSession={(computer, session) => setManagedSession({ computer, session })}
-              onTableDoubleClick={handleTableDoubleClick}
-              canStartTimer={canStartTimer}
-              canStopTimer={canStopTimer}
-              onStartTable={(table) => {
-                if (!canStartTimer) {
-                  showError('Masa süresini başlatma yetkiniz yok.');
-                  return;
-                }
-                setSelectedStation(table);
-                openModal('startTable', { returnToTables: true });
-              }}
-            />
-          )}
-          {currentView === 'mutfak' && (
-            <KitchenView
-              onStatusChange={loadPendingKitchenOrders}
-              onError={showError}
-              onConfirm={openConfirm}
-            />
-          )}
-        </main>
-
-        {currentView !== 'mutfak' && (
-          <Cart
-            cart={cart}
-            tableInfo={tableInfo}
-            cartTotals={cartTotals}
-            variantGroups={variantGroups}
-            variants={variants}
-            isEditMode={isEditMode}
-            onItemAmountChange={handleCartItemAmountChange}
-            onRemoveItem={handleRemoveItem}
-            onCancelAddition={handleCancelAddition}
-            deletionBlocked={Boolean(cart?.timer || selectedStation?.timer || selectedStation?.session)}
-            onExitEditMode={handleExitEditMode}
-            onPriceChangeClick={(prod) => openModal('priceChange', { product: prod })}
-            onAmountClick={(prod) => openModal('amountChange', { product: prod })}
-            onCustomerClick={() => openModal('customer')}
-            onSettingsClick={() => openModal('settings')}
-            onDiscountClick={canApplyDiscount ? () => openModal('discount') : undefined}
-            onPaymentClick={() => openModal('payment')}
-            onKitchenSend={handleKitchenSend}
-            isPaymentLoading={isPaymentLoading}
-            canTransferToTable={canTransferToTable}
-            onTransferToTable={() => openModal('transferTable')}
-            onOperationHistoryClick={() => openModal('operationHistory')}
-            onPrintSuccess={(text) => setToast({ text, tone: 'success' })}
-            onPrintError={showError}
-          />
-        )}
-      </div>
-
-      {activeModal === 'quantity' && modalData.product && (
-        <VariantModal
-          product={modalData.product}
-          onClose={closeModal}
-          onSubmit={handleSelectProduct}
-          variantGroups={variantGroups}
-          variants={variants}
-        />
-      )}
-
-      {activeModal === 'bundle' && modalData.product && (
-        <BundleModal
-          product={modalData.product}
-          onClose={closeModal}
-          onSubmit={handleSelectProduct}
-          bundleGroups={modalData.bundleGroups ?? bundleGroups}
-          bundleOptions={modalData.bundleOptions ?? bundleOptions}
-          bundleFixedItems={modalData.bundleFixedItems ?? bundleFixedItems}
-          allProducts={allProducts}
-        />
-      )}
-
-      {activeModal === 'payment' && (cart?.addition?.id || modalData?.additionId) && (
-        <PaymentModal
-          additionId={cart?.addition?.id || modalData.additionId}
-          cartTotals={cartTotals}
-          onClose={closeModal}
-          paymentMethods={paymentMethods}
-          onPaymentSuccess={handlePaymentSuccess}
-          onError={showError}
-          onConfirm={openConfirm}
-          onBusyChange={setIsPaymentLoading}
-          currentAccountOnly={Boolean(modalData.currentAccountOnly)}
-        />
-      )}
-
-      {activeModal === 'amountChange' && modalData.product && cart?.addition?.id && (
-        <AmountChangeModal
-          product={modalData.product}
-          additionId={cart.addition.id}
-          onClose={closeModal}
-          onUpdated={(id) => getAdditionDetails(id, { silent: true })}
-          onError={showError}
-        />
-      )}
-
-      {activeModal === 'discount' && cart?.addition?.id && (
-        <DiscountModal
-          addition={cart.addition}
-          products={cart.products}
-          onClose={closeModal}
-          onUpdated={(id) => getAdditionDetails(id, { silent: true })}
-          onError={showError}
-        />
-      )}
-
-      {activeModal === 'priceChange' && modalData.product && cart?.addition?.id && (
-        <PriceChangeModal
-          product={modalData.product}
-          additionId={cart.addition.id}
-          onClose={closeModal}
-          onUpdated={(id) => getAdditionDetails(id, { silent: true })}
-          onError={showError}
-        />
-      )}
-
-      {activeModal === 'customer' && cart?.addition?.id && (
-        <CustomerModal
-          additionId={cart.addition.id}
-          onClose={closeModal}
-          onError={showError}
-          onConfirm={openConfirm}
-        />
-      )}
-
-      {activeModal === 'transferTable' && cart?.addition?.id && (canTransferTable || canTransferToTable) && (
-        <TransferTableModal
-          additionId={cart.addition.id}
-          currentTableId={tableInfo ? cart.table?.id : null}
-          currentTableName={tableInfo?.name}
-          currentCategoryName={tableInfo?.category}
-          sourceDeviceType={selectedStation?.deviceType || selectedStation?.device_type || null}
-          sourceHasActiveSession={Boolean(selectedStation?.session || cart?.timer || selectedStation?.timer)}
-          isQuickSale={canTransferToTable}
-          onClose={closeModal}
-          onTransferred={handleTableTransferred}
-          onError={showError}
-        />
-      )}
-
-      {activeModal === 'operationHistory' && cart?.addition?.id && (
-        <OperationHistoryModal
-          history={cart.operation_history || []}
-          variantGroups={variantGroups}
-          variants={variants}
-          onClose={closeModal}
-        />
-      )}
-
-      {activeModal === 'settings' && cart?.addition && (
-        <AdditionSettingsModal
-          addition={cart.addition}
-          onClose={closeModal}
-          onUpdated={(id) => getAdditionDetails(id, { silent: true })}
-          onError={showError}
-        />
-      )}
-
-      {activeModal === 'openAdditions' && (
+  const renderModal = () => {
+    const { product } = modalData;
+    if (activeModal === 'openAdditions') {
+      return (
         <OpenAdditionsModal
           onClose={closeModal}
           onSelectAddition={(id) => handleSelectAddition(id, false)}
+          onCreate={handleCreateAddition}
+          onEdit={() => openModal('editAddition')}
         />
-      )}
-
-      {activeModal === 'startTable' && selectedStation && (
-        <StartTableModal
-          tableId={selectedStation.cloudId || selectedStation.id}
-          tableName={tableInfo?.name || selectedStation.name}
-          deviceType={String(selectedStation.deviceType || selectedStation.device_type || '').toLowerCase() || null}
-          isPc={String(selectedStation.deviceType || selectedStation.device_type || '').toLowerCase() === 'pc'}
+      );
+    }
+    if (activeModal === 'editAddition') {
+      return <EditAdditionModal onClose={closeModal} onSelectAddition={handleSelectAddition} onError={showError} onConfirm={openConfirm} />;
+    }
+    if (activeModal === 'quantity' && product) {
+      return <VariantModal key={product.id} product={product} onClose={closeModal} onSubmit={handleSelectProduct} variantGroups={catalog.variantGroups} variants={catalog.variants} />;
+    }
+    if (activeModal === 'bundle' && product) {
+      return (
+        <BundleModal
+          key={product.id}
+          product={product}
           onClose={closeModal}
-          onError={showError}
-          onStarted={async (additionId) => {
-            closeModal();
-            // Masalar ekranından açıldığında da adisyon aynı anda güncel kalmalı.
-            // Önceki kod bu akışta detayı tamamen atlıyordu.
-            if (additionId) await getAdditionDetails(additionId, { force: true });
-            setTablesRevision((value) => value + 1);
-            setToast({ text: 'Masa açıldı', tone: 'success' });
-          }}
+          onSubmit={handleSelectProduct}
+          bundleGroups={catalog.bundleGroups}
+          bundleOptions={catalog.bundleOptions}
+          bundleFixedItems={catalog.bundleFixedItems}
+          allProducts={catalog.products}
         />
+      );
+    }
+    if (activeModal === 'startTable' && selectedStation) return startPanel({ onClose: closeModal, additionId: addition?.id });
+    if (!addition) return null;
+    const shared = { additionId: addition.id, onClose: closeModal, onUpdated: refreshCart, onError: showError };
+    switch (activeModal) {
+      case 'payment':
+        return (
+          <PaymentModal
+            {...shared}
+            title={[cartTitle, `adisyon ${addition.id}`].join(', ')}
+            cartTotals={cartTotals}
+            history={cart.operation_history}
+            products={cart.products}
+            initialMethodId={modalData.methodId}
+            paymentMethods={catalog.paymentMethods}
+            onCustomer={(methodId) => openModal('customer', { payMethodId: methodId })}
+            onPaymentSuccess={handlePaymentSuccess}
+            onNotice={showNotice}
+            onConfirm={openConfirm}
+            onBusyChange={setIsPaymentLoading}
+            currentAccountOnly={Boolean(modalData.currentAccountOnly)}
+          />
+        );
+      case 'customer':
+        return (
+          <CustomerModal
+            {...shared}
+            onClose={modalData.payMethodId ? () => openModal('payment', { methodId: modalData.payMethodId }) : closeModal}
+            onConfirm={openConfirm}
+          />
+        );
+      case 'amountChange': return product && <AmountChangeModal {...shared} product={product} />;
+      case 'priceChange': return product && <PriceChangeModal {...shared} product={product} />;
+      case 'discount': return <DiscountModal {...shared} addition={addition} products={cart.products} />;
+      case 'settings': return <AdditionSettingsModal {...shared} addition={addition} />;
+      case 'operationHistory':
+        return <OperationHistoryModal history={cart.operation_history || []} variantGroups={catalog.variantGroups} variants={catalog.variants} onClose={closeModal} />;
+      default: return null;
+    }
+  };
+
+  const showProducts = () => { setCurrentView('hizli-satis'); setSheet(false); };
+  const productsVisible = currentView === 'hizli-satis';
+  const renderCart = () => {
+    if (addition) {
+      return (
+        <Cart
+          cart={shownCart}
+          tableInfo={tableInfo}
+          station={selectedStation}
+          cartTotals={cartTotals}
+          variantGroups={catalog.variantGroups}
+          variants={catalog.variants}
+          isEditMode={isEditMode}
+          timerActionLabel={timerActionLabel}
+          onTimerAction={handleTimerAction}
+          onExtend={handleExtend}
+          onItemAmountChange={handleAmountChange}
+          onRemoveItem={handleRemoveItem}
+          onCancelAddition={handleCancelAddition}
+          deletionBlocked={hasActiveTableSession}
+          onExitEditMode={handleExitEditMode}
+          onPriceChangeClick={(product) => openModal('priceChange', { product })}
+          onAmountClick={(product) => openModal('amountChange', { product })}
+          onCustomerClick={() => openModal('customer')}
+          onSettingsClick={() => openModal('settings')}
+          onDiscountClick={canApplyDiscount ? () => openModal('discount') : undefined}
+          onPaymentClick={() => openModal('payment')}
+          onKitchenSend={handleKitchenSend}
+          onMove={canTransferTable || canTransferToTable ? handleMove : undefined}
+          onOperationHistoryClick={() => openModal('operationHistory')}
+          onShowProducts={showProducts}
+          productsVisible={productsVisible}
+          onClose={handleLeaveTable}
+          onPrint={handlePrint}
+        />
+      );
+    }
+    if (switching || pendingAdds.size) return <Loading>Adisyon yükleniyor</Loading>;
+    if (tableInfo) {
+      const request = login.requests.find((item) => selectedMachineId && String(item.machineId) === String(selectedMachineId));
+      if (timerActionLabel === 'Masayı aç') {
+        return startPanel({
+          onClose: handleLeaveTable,
+          onSkip: productsVisible ? undefined : showProducts,
+          request,
+          requestLabel: request && login.durationLabel(request.durationMinutes),
+          requestBusy: request && login.busyId === request.id,
+          onApprove: () => login.approve(request),
+          onReject: () => login.reject(request),
+        });
+      }
+      const counter = selectedStation?.timer || selectedStation?.session;
+      return (
+        <>
+          <Head title={tableInfo.name} sub={tableInfo.category} close={handleLeaveTable} />
+          <div className="pb flush">
+            {counter && <SessionSection counter={counter} session={selectedStation.session} isPc={isPc} manageLabel={timerActionLabel} onManage={handleTimerAction} onExtend={handleExtend} />}
+            <p className="soft pad">Bu masada adisyon yok. Ürüne dokunun, adisyon açılsın.</p>
+            <button type="button" className="row add" data-m={productsVisible || undefined} onClick={showProducts}><Plus {...sm} /><span>Ürün ekle</span></button>
+          </div>
+        </>
+      );
+    }
+    return (
+      <div className="blank">
+        <div>
+          <ReceiptText size={28} strokeWidth={1.5} aria-hidden />
+          <h2>Adisyon boş</h2>
+          <p>Ürüne dokunun, hızlı satış başlasın. Masaya yazmak için önce masayı seçin.</p>
+          {productsVisible && <Button variant="secondary" onClick={() => { setCurrentView('masalar'); setSheet(false); }}>Masa seç</Button>}
+        </div>
+      </div>
+    );
+  };
+
+  const modalPanel = activeModal ? renderModal() : null;
+  const panelKey = modalPanel ? `${activeModal}-${modalData.product?.id ?? ''}` : `cart-${addition?.id ?? tableInfo?.name ?? ''}`;
+  // Klavye panelde devam etsin; içinde yazı alanı kendisi odak alan panellere dokunma
+  useEffect(() => {
+    if (activeModal && !paneRef.current?.contains(document.activeElement)) paneRef.current?.focus({ preventScroll: true });
+  }, [activeModal]);
+
+  return (
+    <>
+      <main className="main" inert={isPaymentLoading ? '' : undefined}>
+        <SaleOverlayLoader open={isApiLoading} />
+        <header className="top">
+          <h1 className="vh">Satış</h1><i />
+          <SegmentedControl
+            label="Görünüm"
+            value={currentView}
+            onValueChange={setCurrentView}
+            options={[
+              { value: 'hizli-satis', label: 'Satış' },
+              { value: 'masalar', label: 'Masalar', accessory: login.requests.length ? <Badge size="sm">{login.requests.length}</Badge> : undefined },
+              { value: 'mutfak', label: 'Mutfak', accessory: pendingKitchenOrders ? <Badge size="sm">{pendingKitchenOrders}</Badge> : undefined },
+            ]}
+          />
+          <div className="top-r">
+            {currentView !== 'mutfak' && (
+              <>
+                <button type="button" className="pill" aria-label="Açık adisyonlar" onClick={() => openModal('openAdditions')}><Layers {...sm} /><span>Açık adisyonlar</span></button>
+                <button type="button" className="pill sq" aria-label="Yeni adisyon" title="Yeni adisyon" onClick={handleCreateAddition}><Plus {...sm} /></button>
+              </>
+            )}
+          </div>
+        </header>
+        <NetworkAlert networkStatus={networkStatus} />
+        <div className="vw">
+          <AnimatePresence mode="popLayout" initial={false} custom={direction.current}>
+            <motion.div key={currentView} className="vw-in" custom={direction.current} variants={viewMotion} initial="enter" animate="show" exit="leave" transition={mt.spring.smooth}>
+              {currentView === 'hizli-satis' && (
+                <ProductGrid
+                  categories={catalog.categories}
+                  products={catalog.products}
+                  variantGroups={catalog.variantGroups}
+                  bundleGroups={catalog.bundleGroups}
+                  counts={counts}
+                  loading={!catalogReady}
+                  onAdd={handleAddProduct}
+                  onOptions={handleProductOptions}
+                />
+              )}
+              {currentView === 'masalar' && (
+                <TablesView
+                  setCurrentView={setCurrentView}
+                  onSelect={handleSelectTable}
+                  beforeTransfer={() => tailRef.current}
+                  onError={showError}
+                  onNotice={showNotice}
+                  onConfirm={openConfirm}
+                  onTransferred={handleTableTransferred}
+                  canMoveTables={canMoveTables}
+                  refreshKey={tablesRevision}
+                  cart={cart?.addition ? { id: cart.addition.id, remaining: cartTotals.remaining } : null}
+                  onManageSession={(computer, session) => setManagedSession({ computer, session })}
+                  onManageTimer={setManagedTimer}
+                  onPay={async (table, timer) => { if (await handleSelectTable(table, timer)) openModal('payment'); }}
+                  onTableDoubleClick={handleTableDoubleClick}
+                  canStartTimer={canStartTimer}
+                  canStopTimer={canStopTimer}
+                  focusTableId={tableInfo ? (selectedTableId || cart?.table?.id) : null}
+                  moving={moving}
+                  onMove={startMove}
+                  onMoveEnd={() => setMoving(null)}
+                />
+              )}
+              {currentView === 'mutfak' && <KitchenView onStatusChange={loadPendingKitchenOrders} onError={showError} onConfirm={openConfirm} />}
+            </motion.div>
+          </AnimatePresence>
+        </div>
+      </main>
+
+      {currentView !== 'mutfak' && (
+        <>
+          <div className="scrim" data-open={sheet || undefined} onClick={() => { if (!isPaymentLoading) setSheet(false); }} />
+          <aside
+            className="pane"
+            ref={paneRef}
+            tabIndex={-1}
+            aria-label="Adisyon"
+            data-open={sheet || undefined}
+            onPointerDown={(event) => { if (event.target.closest('.ph,.grab')) pull(event, paneRef.current, () => setSheet(false)); }}
+          >
+            <i className="grab" aria-hidden />
+            <AnimatePresence mode="popLayout" initial={false}>
+              <motion.div
+                key={panelKey}
+                className="pane-in"
+                initial={{ opacity: 0, x: modalPanel ? 16 : -12 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, transition: { duration: mt.duration.exit } }}
+                transition={mt.spring.smooth}
+              >
+                {modalPanel || renderCart()}
+              </motion.div>
+            </AnimatePresence>
+          </aside>
+          <div className="dockw">
+            <button type="button" className="dk" aria-label="Açık adisyonlar" onClick={() => openModal('openAdditions')}><Layers {...ic} /></button>
+            <button
+              type="button"
+              className="dock"
+              aria-label="Adisyonu aç"
+              data-has={itemCount || tableInfo ? '' : undefined}
+              onClick={() => { if (activeModal === 'openAdditions') closeModal(); setSheet(true); }}
+            >
+              <span>
+                <b>{addition || tableInfo ? cartTitle : 'Adisyon boş'}</b>
+                <small>{addition || itemCount ? `${itemCount} ürün` : tableInfo ? 'Boş masa' : 'Ürün ya da masa seçin'}</small>
+              </span>
+              <i className="grow" />
+              {addition && <Money v={cartTotals.remaining} className="num" />}
+              <ChevronRight {...ic} />
+            </button>
+            <button type="button" className="dk" aria-label="Yeni adisyon" onClick={handleCreateAddition}><Plus {...ic} /></button>
+          </div>
+        </>
       )}
 
       {managedTimer && (
@@ -1365,34 +1340,17 @@ export default function Sale() {
           canStop={canStopTimer}
           onClose={() => setManagedTimer(null)}
           onChanged={async () => {
-            const timerRes = await listTableTimers();
-            const timer = timerRes?.data?.[managedTimer.id] || timerRes?.data?.[String(managedTimer.id)];
-            if (timer) setManagedTimer((current) => current ? { ...current, timer } : null);
+            const timers = indexTimers((await listTableTimers())?.data);
+            const timer = timers[managedTimer.id];
+            if (timer) setManagedTimer((current) => (current ? { ...current, timer } : null));
             else setManagedTimer(null);
-            if (cart?.addition?.id) await getAdditionDetails(cart.addition.id, { silent: true });
+            if (cart?.addition?.id) await refreshCart(cart.addition.id);
             setTablesRevision((value) => value + 1);
           }}
+          onNotice={showNotice}
           onError={showError}
         />
       )}
-
-      {activeModal === 'createNewAddition' && (
-        <CreateNewAdditionModal
-          onClose={closeModal}
-          onAdditionCreated={(id) => handleSelectAddition(id, false)}
-          onError={showError}
-        />
-      )}
-
-      {activeModal === 'editAddition' && (
-        <EditAdditionModal
-          onClose={closeModal}
-          onSelectAddition={handleSelectAddition}
-          onError={showError}
-          onConfirm={openConfirm}
-        />
-      )}
-
       {managedSession && (
         <SessionActionsModal
           computer={managedSession.computer}
@@ -1401,29 +1359,29 @@ export default function Sale() {
           onChanged={async () => {
             await refreshManagedSession();
             const additionId = cartRef.current?.addition?.id;
-            if (additionId) await getAdditionDetails(additionId, { silent: true });
+            if (additionId) await refreshCart(additionId);
             setTablesRevision((value) => value + 1);
           }}
           onClosedWithReceipt={async (receipt) => {
             setManagedSession(null);
-            setToast({ text: `${receipt.computerName || 'Masa'} hesabı kapatıldı · ${receipt.totalAmount || 0} ₺`, tone: 'success' });
+            showNotice(`${receipt.computerName || 'Masa'} hesabı kapatıldı, ${tl(receipt.totalAmount)}`);
             // Süre satırı kapanışta adisyona eklendi; açık adisyon görünüyorsa tazele.
             const refreshId = receipt.additionId || cart?.addition?.id;
-            if (refreshId) await getAdditionDetails(refreshId, { silent: true });
+            if (refreshId) await refreshCart(refreshId);
             setTablesRevision((value) => value + 1);
           }}
         />
       )}
-
       <ConfirmDialog
         open={Boolean(confirm)}
         title={confirm?.title}
         message={confirm?.message}
         confirmLabel={confirm?.confirmLabel}
         tone={confirm?.tone}
-        onConfirm={() => { confirm?.onConfirm?.(); closeConfirm(); }}
+        onConfirm={() => confirm?.onConfirm?.()}
         onCancel={closeConfirm}
       />
-    </div>
+      <SaleToast message={toast?.text} tone={toast?.tone} onDismiss={clearToast} />
+    </>
   );
 }

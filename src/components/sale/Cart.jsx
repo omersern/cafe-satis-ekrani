@@ -1,16 +1,65 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  ArrowRight, ChefHat, Clock, History, MoreHorizontal, Percent, Play, Plus, Printer, RotateCcw, Tag, Trash2, UserPlus, UserRound,
+} from 'lucide-react';
+import { formatDiscountLabel } from '../../lib/additionDiscount';
+import { cloudFetch } from '../../lib/cloudClient';
+import { elapsedSeconds, hms, remainingSeconds } from '../../lib/sessionTime';
+import { Button, Drop, Head, Money, mt, sm, tl } from '../ui/ui';
 import CartItem from './CartItem';
-import { saleApi } from '../../lib/saleApi';
-import { saleBtn } from './ui/SaleModal';
+import { customerLabel } from './modals/AddCustomerModal';
+
+const EXTEND_MINUTES = [15, 30, 60];
+
+export function SessionSection({ counter, session, isPc, manageLabel, onManage, onExtend }) {
+  const [, setTick] = useState(0);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    const timer = setInterval(() => setTick((n) => n + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+
+  const left = remainingSeconds(counter);
+  const state = counter.pausedAt ? 'paused' : left == null ? 'open' : left <= 0 ? 'over' : left <= 600 ? 'low' : 'run';
+  const caption = { paused: 'duraklatıldı', open: 'sınırsız', over: 'süre doldu', low: 'kaldı', run: 'kaldı' }[state];
+  const extend = async (options) => {
+    setBusy(true);
+    await onExtend(options);
+    setBusy(false);
+  };
+
+  return (
+    <section className="sess" data-s={state}>
+      <div>
+        <span className="sess-t">{left < 0 && '+'}{hms(left ?? elapsedSeconds(counter))}</span>
+        <small>{caption}</small>
+        <i className="grow" />
+        {manageLabel && <button type="button" className="pill" aria-label={manageLabel} onClick={onManage}><Clock {...sm} />Oturum</button>}
+      </div>
+      {session?.durationMinutes != null && (
+        <div className="ext" role="group" aria-label="Süre ekle">
+          {EXTEND_MINUTES.map((minutes) => (
+            <button key={minutes} type="button" disabled={busy} aria-label={`${minutes} dakika ekle`} onClick={() => extend({ additionalMinutes: minutes })}>+{minutes} dk</button>
+          ))}
+          {isPc && <button type="button" disabled={busy} onClick={() => extend({ unlimited: true })}>Sınırsız</button>}
+        </div>
+      )}
+    </section>
+  );
+}
 
 export default function Cart({
   cart,
   tableInfo,
+  station,
   cartTotals,
   variantGroups,
   variants,
   isEditMode,
-  isPaymentLoading = false,
+  timerActionLabel,
+  onTimerAction,
+  onExtend,
   onItemAmountChange,
   onRemoveItem,
   onCancelAddition,
@@ -23,265 +72,135 @@ export default function Cart({
   onDiscountClick,
   onPaymentClick,
   onKitchenSend,
-  onTransferToTable,
+  onMove,
   onOperationHistoryClick,
-  canTransferToTable = false,
-  showSessionButton = false,
-  sessionActive = false,
-  onSessionClick,
-  onPrintSuccess,
-  onPrintError,
+  onShowProducts,
+  productsVisible,
+  onClose,
+  onPrint,
 }) {
-  const handlePrint = async () => {
-    if (!cart?.addition?.id) return;
-    try {
-      await saleApi('/app/addition/print', {
-        method: 'POST',
-        body: JSON.stringify({ addition_id: cart.addition.id }),
-        skipLoading: true,
-      });
-      onPrintSuccess?.('Yazdırma emri gönderildi.');
-    } catch (error) {
-      onPrintError?.(error.message || 'Yazdırma emri gönderilemedi.');
-    }
-  };
-
-  const displayAdditionId = cart?.addition?.id ?? null;
-  const tableLabel = tableInfo
-    ? `${tableInfo.category} · ${tableInfo.name}`
-    : null;
-  const itemCount = cart?.products?.length || 0;
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const previousCount = useRef(itemCount);
+  const { addition } = cart;
+  const [customers, setCustomers] = useState([]);
+  const [sending, setSending] = useState(false);
 
   useEffect(() => {
-    if (itemCount > previousCount.current) setSheetOpen(true);
-    previousCount.current = itemCount;
-  }, [itemCount]);
+    let active = true;
+    cloudFetch('/app/addition/customer/list', { method: 'POST', body: JSON.stringify({ addition_id: addition.id }) })
+      .then(({ data }) => { if (active) setCustomers(Array.isArray(data?.data) ? data.data : []); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [addition.id]);
+
+  const sendToKitchen = async () => {
+    setSending(true);
+    await onKitchenSend();
+    setSending(false);
+  };
+
+  const session = station?.session || null;
+  const counter = cart.timer || station?.timer || session;
+  const title = addition.name || tableInfo?.name || (isEditMode ? 'Düzenleme' : 'Hızlı satış');
+  const place = tableInfo && [tableInfo.category, title !== tableInfo.name && tableInfo.name].filter(Boolean).join(', ');
+  const names = customers.map(customerLabel);
+  const discountLabel = formatDiscountLabel(addition);
+  const { subtotal, unroundedSubtotal, roundingDifference, discount, paid, remaining } = cartTotals;
+  const rounded = Math.abs(roundingDifference) >= 0.01;
 
   return (
-    <aside className={`sale-win11-cart flex w-full shrink-0 flex-col lg:w-[22rem]${sheetOpen ? '' : ' is-sheet-collapsed'}`}>
-      <button type="button" className="sale-cart-sheet-toggle" onClick={() => setSheetOpen((open) => !open)} aria-expanded={sheetOpen}>
-        <span>{sheetOpen ? 'Adisyonu gizle' : 'Adisyon'}</span>
-        <strong>
-          {itemCount} ürün
-          {cart ? ` · ${cartTotals.remaining.toFixed(2).replace('.', ',')} ₺` : ''}
-        </strong>
-      </button>
-      <header className="sale-win11-cart-header">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-start gap-2">
-            <div className="min-w-0 flex-1">
-              {cart ? (
-                <>
-                  {tableLabel ? (
-                    <p
-                      className="sale-win11-cart-title truncate leading-snug"
-                      title={tableLabel}
-                    >
-                      <span className="font-medium text-[var(--sale-fg-muted)]">{tableInfo.category}</span>
-                      <span className="text-[var(--sale-fg-muted)]"> · </span>
-                      <span>{tableInfo.name}</span>
-                    </p>
-                  ) : cart.addition.name ? (
-                    <p className="sale-win11-cart-title truncate leading-snug" title={cart.addition.name}>
-                      {cart.addition.name}
-                    </p>
-                  ) : null}
-                  <p className="mt-0.5 text-xs font-semibold tabular-nums text-[var(--sale-fg-muted)]">
-                    #{displayAdditionId}
-                  </p>
-                </>
-              ) : (
-                <h2 className="sale-win11-cart-title">Adisyon oluşturulmadı</h2>
-              )}
-            </div>
-            {isEditMode && (
-              <span className="shrink-0 rounded-full border border-amber-500/30 bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-400">
-                DÜZENLEME
-              </span>
-            )}
-          </div>
-          {cart && (
-            <button
-              type="button"
-              onClick={onCustomerClick}
-              className="mt-1 cursor-pointer text-sm font-semibold text-blue-400 hover:underline"
-            >
-              Müşteri Seç
-            </button>
-          )}
-        </div>
-        {cart && (
-          <div className="flex items-center">
-            {!isEditMode && (
-              <>
-                {showSessionButton && onSessionClick && (
-                  <button
-                    type="button"
-                    onClick={onSessionClick}
-                    className="sale-win11-icon-btn mr-2"
-                    title={sessionActive ? 'Oturum işlemleri' : 'Oturum aç'}
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <rect x="2" y="3" width="20" height="14" rx="2" />
-                      <path d="M8 21h8M12 17v4" />
-                      {sessionActive ? <circle cx="12" cy="10" r="2" fill="currentColor" stroke="none" /> : null}
-                    </svg>
-                  </button>
-                )}
-                {canTransferToTable && onTransferToTable && (
-                  <button
-                    type="button"
-                    onClick={onTransferToTable}
-                    className="sale-win11-icon-btn mr-2"
-                    title="Masaya taşı"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <rect x="3" y="3" width="7" height="7" rx="1" />
-                      <rect x="14" y="3" width="7" height="7" rx="1" />
-                      <rect x="3" y="14" width="7" height="7" rx="1" />
-                      <rect x="14" y="14" width="7" height="7" rx="1" />
-                    </svg>
-                  </button>
-                )}
-                {onOperationHistoryClick && (
-                  <button
-                    type="button"
-                    onClick={onOperationHistoryClick}
-                    className="sale-win11-icon-btn mr-2"
-                    title="İşlem geçmişi"
-                    aria-label="İşlem geçmişi"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-                      <path d="M3 3v5h5M12 7v5l3 2" />
-                    </svg>
-                  </button>
-                )}
-                <button type="button" onClick={handlePrint} className="sale-win11-icon-btn mr-2" title="Yazdır">
-                  <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M6 9V2h12v7" /><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2" /><path d="M6 14h12v8H6z" /></svg>
-                </button>
-                {onDiscountClick && (
-                  <button
-                    type="button"
-                    onClick={onDiscountClick}
-                    className="sale-win11-icon-btn mr-2"
-                    title="İndirim yap"
-                  >
-                    <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-                      <line x1="19" x2="5" y1="5" y2="19" />
-                      <circle cx="6.5" cy="6.5" r="2.5" />
-                      <circle cx="17.5" cy="17.5" r="2.5" />
-                    </svg>
-                  </button>
-                )}
-                <button type="button" onClick={onSettingsClick} className="sale-win11-icon-btn" title="Adisyon Ayarları">
-                  <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><circle cx={12} cy={12} r={3} /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-                </button>
-              </>
-            )}
-            {isEditMode && (
-              <button type="button" onClick={onExitEditMode} className="sale-win11-icon-btn ml-2" title="Düzenlemeyi Bırak (Eski Haline Getir)">
-                <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" /><path d="M3 3v5h5" /></svg>
-              </button>
-            )}
-            <button type="button" onClick={onCancelAddition} disabled={deletionBlocked} className="sale-win11-icon-btn sale-win11-icon-btn-danger ml-2 disabled:cursor-not-allowed disabled:opacity-35" title={deletionBlocked ? 'Önce açık oturumu kapatın' : (isEditMode ? 'Adisyonu İptal Et' : 'Adisyonu Sil')}>
-              <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-            </button>
-          </div>
-        )}
-      </header>
-
-      <div id="cart" className="sale-win11-cart-body flex-1 space-y-3 overflow-y-auto">
-        {cart && cart.products.length > 0 ? (
-          cart.products.map((product) => (
-            <CartItem
-              key={product.id}
-              product={product}
-              variantGroups={variantGroups}
-              variants={variants}
-              onAmountChange={onItemAmountChange}
-              onAmountClick={onAmountClick}
-              onRemove={onRemoveItem}
-              onPriceChange={onPriceChangeClick}
-              locked={Boolean(cart.timer) && Number(product.id) === Number(cart.timer.timeLineId)}
-            />
-          ))
-        ) : (
-          <p className="py-10 text-center text-slate-500">
-            {cart ? 'Adisyonda ürün bulunmuyor.' : 'Başlamak için bir ürün seçin'}
-          </p>
-        )}
-      </div>
-
-      {cart && (
-        <footer className="sale-win11-cart-footer space-y-3">
-          <div className="sale-cart-breakdown space-y-2 text-sm">
-            <div className="flex justify-between">
-              <span className="text-slate-400">Ara toplam</span>
-              <span className="font-medium text-white">
-                {cartTotals.subtotal.toFixed(2).replace('.', ',')}
-                {' '}
-                ₺
-              </span>
-            </div>
-            {Math.abs(cartTotals.roundingDifference) >= 0.01 && (
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-slate-400">
-                  Yuvarlama ({cartTotals.unroundedSubtotal.toFixed(2).replace('.', ',')} → {cartTotals.subtotal.toFixed(2).replace('.', ',')})
-                </span>
-                <span className="shrink-0 font-medium text-white">
-                  {cartTotals.roundingDifference > 0 ? '+' : ''}{cartTotals.roundingDifference.toFixed(2).replace('.', ',')} ₺
-                </span>
-              </div>
-            )}
-            {cartTotals.discount > 0 && (
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-slate-400">İskonto</span>
-                <span className="font-medium text-green-500">
-                  -{cartTotals.discount.toFixed(2).replace('.', ',')}
-                  {' '}
-                  ₺
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between">
-              <span className="text-slate-400">Tahsil edilen</span>
-              <span className="font-medium text-white">
-                {cartTotals.paid.toFixed(2).replace('.', ',')}
-                {' '}
-                ₺
-              </span>
-            </div>
-            <div className="mt-2 flex justify-between border-t border-[var(--sale-border)] pt-2 text-lg font-bold">
-              <span className="text-white">Kalan</span>
-              <span className="text-white">
-                {cartTotals.remaining.toFixed(2).replace('.', ',')}
-                {' '}
-                ₺
-              </span>
-            </div>
-          </div>
-          {tableInfo && onKitchenSend && (
-            <button
-              type="button"
-              onClick={onKitchenSend}
-              className="sale-win11-btn-kitchen w-full py-3 font-bold"
-            >
-              Mutfağa Gönder
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onPaymentClick}
-            disabled={isPaymentLoading}
-            className={`w-full py-3 font-bold ${saleBtn.primary}`}
-          >
-            {isPaymentLoading ? 'Ödeme alınıyor…' : (cartTotals.remaining <= 0 ? 'Ödemeleri Yönet' : 'Ödeme Al')}
+    <>
+      <Head
+        title={title}
+        sub={[place, `Adisyon ${addition.id}`].filter(Boolean).join(', ')}
+        close={onClose}
+        more={(
+          <button type="button" className="cus" data-has={names.length ? '' : undefined} aria-label={names.length ? `Müşteriler: ${names.join(', ')}` : undefined} onClick={onCustomerClick}>
+            {names.length ? <UserRound {...sm} /> : <UserPlus {...sm} />}
+            <span>{names[0] || 'Müşteri seç'}</span>
+            {names.length > 1 && <b>+{names.length - 1}</b>}
           </button>
-        </footer>
-      )}
-    </aside>
+        )}
+      />
+      <div className="pb flush">
+        {isEditMode && (
+          <div className="hint edit-h">
+            <span>Kapalı adisyonu düzenliyorsunuz.</span>
+            <Button variant="secondary" size="sm" onClick={onExitEditMode}>Eski haline döndür</Button>
+          </div>
+        )}
+        {counter && (
+          <SessionSection
+            counter={counter}
+            session={session}
+            isPc={station?.deviceType === 'pc'}
+            manageLabel={timerActionLabel}
+            onManage={onTimerAction}
+            onExtend={onExtend}
+          />
+        )}
+        {!counter && timerActionLabel && (
+          <button type="button" className="row add" onClick={onTimerAction}><Play {...sm} /><span>{timerActionLabel}, süreyi başlat</span></button>
+        )}
+        <ul className="lines">
+          <AnimatePresence initial={false}>
+            {cart.products.map((product) => (
+              <motion.li
+                key={product.id}
+                initial={{ height: 0, opacity: 0 }}
+                animate={{ height: 'auto', opacity: 1 }}
+                exit={{ height: 0, opacity: 0, transition: { duration: mt.duration.exit } }}
+                transition={mt.spring.smooth}
+              >
+                <CartItem
+                  product={product}
+                  variantGroups={variantGroups}
+                  variants={variants}
+                  onAmountChange={onItemAmountChange}
+                  onAmountClick={onAmountClick}
+                  onRemove={onRemoveItem}
+                  onPriceChange={onPriceChangeClick}
+                  locked={Boolean(cart.timer) && Number(product.id) === Number(cart.timer.timeLineId)}
+                />
+              </motion.li>
+            ))}
+          </AnimatePresence>
+        </ul>
+        <button type="button" className="row add" data-m={productsVisible || undefined} onClick={onShowProducts}><Plus {...sm} /><span>Ürün ekle</span></button>
+        {productsVisible && !cart.products.length && <p className="soft pad">Ürüne dokunun, buraya eklenir.</p>}
+      </div>
+      <footer className="pf">
+        <div className="tools">
+          {!isEditMode && (
+            <>
+              {onDiscountClick && <button type="button" onClick={onDiscountClick}><Percent {...sm} />İndirim</button>}
+              {onMove && <button type="button" onClick={onMove}><ArrowRight {...sm} />Taşı</button>}
+              <button type="button" onClick={onPrint}><Printer {...sm} />Yazdır</button>
+            </>
+          )}
+          <Drop
+            side="top"
+            trigger={<button type="button" className="sq" aria-label="Diğer işlemler"><MoreHorizontal {...sm} /></button>}
+            items={[
+              ...(isEditMode ? [['Eski haline döndür', RotateCcw, onExitEditMode]] : [
+                ['Adisyona ad ver', Tag, onSettingsClick],
+                ['İşlem geçmişi', History, onOperationHistoryClick],
+              ]),
+              null,
+              [isEditMode ? 'Adisyonu iptal et' : 'Adisyonu sil', Trash2, onCancelAddition, {
+                red: true, off: deletionBlocked, sub: deletionBlocked ? 'Önce açık oturumu kapatın' : null,
+              }],
+            ]}
+          />
+        </div>
+        {(discount > 0 || paid > 0 || rounded) && <div className="kv"><span>Ara toplam</span><span className="num">{tl(subtotal)}</span></div>}
+        {rounded && <div className="kv"><span>Yuvarlama, {tl(unroundedSubtotal)} yerine</span><span className="num">{roundingDifference > 0 ? '+' : '−'}{tl(Math.abs(roundingDifference))}</span></div>}
+        {discount > 0 && <div className="kv"><span>İndirim{addition.discount_type === 'percent' && discountLabel ? `, ${discountLabel}` : ''}</span><span className="num">−{tl(discount)}</span></div>}
+        {paid > 0 && <div className="kv"><span>Alınan ödeme</span><span className="num">−{tl(paid)}</span></div>}
+        <div className="sum"><span>{paid > 0 ? 'Kalan' : 'Toplam'}</span><Money v={remaining} className="big" /></div>
+        <div className="two">
+          {tableInfo && cart.products.length > 0 && <Button variant="secondary" size="lg" loading={sending} onClick={sendToKitchen}><ChefHat {...sm} />Mutfağa gönder</Button>}
+          <Button size="lg" onClick={onPaymentClick}>{remaining <= 0 && paid > 0 ? 'Ödemeleri yönet' : 'Ödeme al'}</Button>
+        </div>
+      </footer>
+    </>
   );
 }

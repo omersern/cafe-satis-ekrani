@@ -1,116 +1,117 @@
-import { buildBundleDisplay, splitProductNoteLines } from '../../lib/additionFormat';
-import { saleBtn } from './ui/SaleModal';
+import { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
+import { Check, Trash2 } from 'lucide-react';
+import { buildBundleDisplay, buildVariantDisplay, splitProductNoteLines } from '../../lib/additionFormat';
+import { Step, buzz, ic, sm, tl } from '../ui/ui';
 
-function parseBundleData(raw) {
-  if (!raw) return null;
-  if (Array.isArray(raw)) return raw;
-  if (typeof raw === 'string') {
-    try {
-      const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
+const SWIPE_DELETE_PX = -90;
+const CONFIRM_MS = 3000;
+const RAPID_TAP_MS = 400;
+
+function bundleText(product) {
+  let data = product.bundle_data;
+  if (typeof data === 'string') {
+    try { data = JSON.parse(data); } catch { data = null; }
   }
-  return null;
+  return buildBundleDisplay(data) || product.bundle_display || null;
 }
 
-function getBundleDisplay(product) {
-  const bundleData = parseBundleData(product.bundle_data);
-  if (bundleData?.length) return buildBundleDisplay(bundleData);
-  return product.bundle_display || null;
+/** Dokunmatikte satır sola kaydırılınca silme onayı açılır. */
+function Swipe({ onDelete, children }) {
+  const moved = useRef(false);
+  const [dragging, setDragging] = useState(false);
+  if (!matchMedia('(pointer:coarse)').matches && !document.documentElement.hasAttribute('data-touch')) return children;
+  return (
+    <>
+      <span className="swd" data-on={dragging || undefined} aria-hidden><Trash2 {...ic} />Sil</span>
+      <motion.div
+        className="sw-r"
+        drag="x"
+        dragDirectionLock
+        dragSnapToOrigin
+        dragConstraints={{ left: -120, right: 0 }}
+        dragElastic={{ left: 0.15, right: 0 }}
+        onDragStart={() => { moved.current = true; setDragging(true); }}
+        onDragTransitionEnd={() => setDragging(false)}
+        onDragEnd={(event, info) => {
+          setTimeout(() => { moved.current = false; }, 50);
+          if (info.offset.x < SWIPE_DELETE_PX) { buzz(); onDelete(); }
+        }}
+        onClickCapture={(event) => { if (moved.current) { event.stopPropagation(); event.preventDefault(); } }}
+      >
+        {children}
+      </motion.div>
+    </>
+  );
 }
 
 export default function CartItem({ product, variantGroups, variants, onAmountChange, onAmountClick, onRemove, onPriceChange, locked = false }) {
-  const getProductVariantDisplay = () => {
-    if (
-      !product.selected_variants
-      || Object.keys(product.selected_variants).length === 0
-      || !variantGroups?.length
-      || !variants?.length
-    ) return null;
+  const amount = Number(product.amount);
+  const price = parseFloat(product.product_price) || 0;
+  const details = [
+    buildVariantDisplay(product.selected_variants, variantGroups, variants) || product.variant_display,
+    bundleText(product),
+    ...splitProductNoteLines(product.note),
+  ].filter(Boolean);
 
-    const variantTexts = [];
-    Object.entries(product.selected_variants).forEach(([groupId, variantIds]) => {
-      const group = variantGroups.find((vg) => vg.id == groupId);
-      if (!group) return;
-      if (Array.isArray(variantIds)) {
-        const names = variantIds.map((id) => variants.find((v) => v.id == id)?.name || '').filter(Boolean).join(' ');
-        if (names) variantTexts.push(`${group.name}: ${names}`);
-      } else {
-        const variant = variants.find((v) => v.id == variantIds);
-        if (variant) variantTexts.push(`${group.name}: ${variant.name}`);
-      }
-    });
-    return variantTexts.length > 0 ? variantTexts.join(', ') : null;
+  // İlk dokunuş onay ister, ikincisi siler; dokunulmazsa eski haline döner
+  const [asking, setAsking] = useState(false);
+  const lowered = useRef(0);
+  useEffect(() => {
+    if (!asking) return undefined;
+    const timer = setTimeout(() => setAsking(false), CONFIRM_MS);
+    return () => clearTimeout(timer);
+  }, [asking]);
+  const change = (next) => {
+    setAsking(false);
+    if (next < amount) lowered.current = Date.now();
+    onAmountChange(product, next);
+  };
+  const ask = () => {
+    // Adedi hızlı hızlı azaltan parmak 1'e inince silmeye geçmesin
+    if (Date.now() - lowered.current < RAPID_TAP_MS) { lowered.current = Date.now(); return; }
+    setAsking(true);
   };
 
-  const variantDisplay = getProductVariantDisplay();
-  const bundleDisplay = getBundleDisplay(product);
-
+  if (locked) {
+    return (
+      <div className="ln">
+        <span className="nm"><b>{product.name}</b>{details.map((line) => <small key={line}>{line}</small>)}</span>
+        <span className="num">{tl(price * amount)}</span>
+      </div>
+    );
+  }
   return (
-    <div className="sale-win11-cart-item flex items-center" data-id={product.id}>
-      <div className="flex-1 min-w-0">
-        <p className="min-w-0 truncate font-semibold text-[var(--sale-fg)]">{product.name}</p>
-        {variantDisplay && <p className="mt-1 text-xs text-[var(--sale-fg-muted)]">{variantDisplay}</p>}
-        {bundleDisplay && <p className="mt-1 text-xs text-amber-400/90">{bundleDisplay}</p>}
-        {product.note && (
-          <div className="mt-1 flex flex-col gap-0.5">
-            {splitProductNoteLines(product.note).map((line, index) => (
-              <span key={`${index}-${line}`} className="block text-xs leading-snug text-[var(--sale-fg-subtle)]">
-                {line}
-              </span>
-            ))}
-          </div>
-        )}
-        <button
-          type="button"
-          disabled={locked}
-          className="mt-0.5 w-fit font-bold text-[var(--app-accent)] enabled:cursor-pointer enabled:hover:opacity-80"
-          onClick={() => onPriceChange?.(product)}
-        >
-          {parseFloat(product.product_price).toFixed(2)}
-          {' '}
-          ₺
+    <Swipe onDelete={() => setAsking(true)}>
+      <div className="ln it">
+        <button type="button" className="nm" title="Fiyatı değiştir" aria-label={`${product.name}, ${tl(price)}, fiyatı değiştir`} onClick={() => onPriceChange(product)}>
+          <b>{product.name}</b>
+          {details.map((line, i) => <small key={i} title={line}>{line}</small>)}
+          {(amount !== 1 || !details.length) && <small className="num">{tl(price)}</small>}
         </button>
+        <Step
+          n={amount}
+          max={9999}
+          name={product.name}
+          set={change}
+          del={ask}
+          onTap={() => onAmountClick(product)}
+          lead={asking && (
+            <button
+              type="button"
+              className="sure"
+              aria-label={`${product.name} silinsin, onayla`}
+              title="Silmek için tekrar basın"
+              onBlur={() => setAsking(false)}
+              onKeyDown={(event) => { if (event.repeat) event.preventDefault(); }}
+              onClick={() => { setAsking(false); onRemove(product); }}
+            >
+              <Check {...sm} strokeWidth={2.5} />
+            </button>
+          )}
+        />
+        <span className="num amt">{tl(price * amount)}</span>
       </div>
-      <div className="flex items-center gap-2 shrink-0">
-        {locked ? (
-          <span className="text-xs font-medium text-[var(--sale-fg-subtle)]">Süre ürünü</span>
-        ) : (
-          <>
-        <button
-          type="button"
-          onClick={() => onAmountChange(product.id, product.amount - 1)}
-          className={saleBtn.qty}
-        >
-          -
-        </button>
-        <button
-          type="button"
-          onClick={() => onAmountClick?.(product)}
-          className="min-w-[2rem] px-1 text-center font-semibold text-[var(--sale-fg)] transition-colors hover:text-[var(--app-accent)]"
-          title="Adeti değiştir"
-        >
-          {product.amount}
-        </button>
-        <button
-          type="button"
-          onClick={() => onAmountChange(product.id, product.amount + 1)}
-          className={saleBtn.qty}
-        >
-          +
-        </button>
-        <button
-          type="button"
-          onClick={() => onRemove(product.id)}
-          className="sale-win11-icon-btn sale-win11-icon-btn-danger ml-1"
-        >
-          <svg xmlns="http://www.w3.org/2000/svg" width={20} height={20} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}><polyline points="3 6 5 6 21 6" /><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" /></svg>
-        </button>
-          </>
-        )}
-      </div>
-    </div>
+    </Swipe>
   );
 }

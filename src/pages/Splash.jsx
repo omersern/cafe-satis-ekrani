@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { Button } from '../components/ui/ui';
 import { prefetchCloudStartup } from '../lib/api';
 import { ROUTES } from '../lib/routes';
 import { clearCloudPairing, getCloudStatus } from '../lib/cloudClient';
@@ -21,7 +22,7 @@ function isDeviceInactiveError(text) {
  */
 export default function Splash() {
   const navigate = useNavigate();
-  const [message, setMessage] = useState('Başlatılıyor...');
+  const [message, setMessage] = useState('Başlatılıyor');
   const [percent, setPercent] = useState(null);
   const [showActions, setShowActions] = useState(false);
   const [fatal, setFatal] = useState(false);
@@ -36,10 +37,10 @@ export default function Splash() {
       setDeviceInactive(false);
       setShowActions(false);
       setPercent(12);
-      setMessage('Başlatılıyor...');
+      setMessage('Başlatılıyor');
 
       try {
-        setMessage('Cihaz durumu kontrol ediliyor...');
+        setMessage('Cihaz kontrol ediliyor');
         setPercent(25);
         const statusRes = { data: await getCloudStatus() };
         if (cancelled) return;
@@ -57,13 +58,13 @@ export default function Splash() {
           return;
         }
 
-        setMessage('Buluttan veriler indiriliyor…');
+        setMessage('Ürünler, masalar ve tarifeler indiriliyor');
         setPercent(55);
         const boot = await prefetchCloudStartup();
         if (cancelled) return;
 
         setMessage(
-          `Hazır · tarife ${boot.bootstrap.tariffCount} · ürün ${boot.catalog.productCount} · masa ${boot.bootstrap.stationCount}`
+          `Hazır: ${boot.catalog.productCount} ürün, ${boot.bootstrap.tariffCount} tarife, ${boot.bootstrap.stationCount} masa`
         );
         setPercent(100);
         if (cancelled) return;
@@ -96,57 +97,21 @@ export default function Splash() {
   }
 
   return (
-    <div className="m-0 h-screen w-screen overflow-hidden">
-      <div className="cafe-gradient-bg relative flex h-full w-full items-center justify-center">
-        <div className="cafe-fade-in px-6 text-center text-white">
-          <p className="text-xs font-medium tracking-widest text-white/70 md:text-sm">Webbek WPOS</p>
-          <h2 className="mt-2 text-2xl font-bold md:text-3xl">İşletmeniz için</h2>
-          <div className="text-3xl font-black text-zinc-300 md:text-4xl">en yenisi, en iyisi.</div>
-        </div>
-
-        <div className="absolute bottom-6 left-0 right-0 space-y-3 px-6">
-          <div className="mx-auto max-w-md space-y-2">
-            <p className="text-center text-sm text-white/90">{message}</p>
-            {!fatal && (
-              <div className="cafe-progress-bar">
-                <div
-                  className="cafe-progress-fill"
-                  style={{ width: percent != null ? `${percent}%` : '30%' }}
-                />
-              </div>
-            )}
-          </div>
-
-          {showActions && (
-            <div className="flex flex-wrap items-center justify-center gap-2 text-center">
-              {deviceInactive ? (
-                <button
-                  type="button"
-                  onClick={handleNewDevice}
-                  className="rounded-md bg-slate-700 px-4 py-2 text-sm text-white shadow-md transition-all hover:bg-slate-600"
-                >
-                  Yeni cihaz kimliği ile giriş yap
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setRetryToken((v) => v + 1)}
-                  className="rounded-md bg-slate-700 px-4 py-2 text-sm text-white shadow-md transition-all hover:bg-slate-600"
-                >
-                  Tekrar dene
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleNewDevice}
-                className="rounded-md bg-slate-800 px-4 py-2 text-sm text-white shadow-md transition-all hover:bg-slate-700"
-              >
-                Eşleştirmeyi sıfırla
-              </button>
-            </div>
-          )}
-        </div>
+    <main className="boot">
+      <div className="boot-in">
+        <img src="./simge.svg" alt="" />
+        <h1>{fatal ? 'Başlatılamadı' : 'WPOS açılıyor'}</h1>
+        <p className={fatal ? 'err' : 'soft'} role="status">{message}</p>
+        {!fatal && <span className="bar2" role="progressbar" aria-label="Açılış" aria-valuenow={percent ?? undefined}><i style={{ transform: `scaleX(${(percent ?? 30) / 100})` }} /></span>}
+        {showActions && (
+          <>
+            {deviceInactive
+              ? <Button size="lg" onClick={handleNewDevice}>Yeni cihaz kimliği ile giriş yap</Button>
+              : <Button size="lg" onClick={() => setRetryToken((v) => v + 1)}>Tekrar dene</Button>}
+            {!deviceInactive && <Button variant="secondary" size="lg" onClick={handleNewDevice}>Eşleştirmeyi sıfırla</Button>}
+          </>
+        )}
       </div>
-    </div>
+    </main>
   );
 }

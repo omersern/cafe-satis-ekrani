@@ -1,4 +1,3 @@
-import { darkTheme, lightTheme, tokensToCssVars } from './themeTokens';
 import {
   AUTO_LIGHT_END_HOUR,
   AUTO_LIGHT_START_HOUR,
@@ -24,15 +23,6 @@ let themePreference = THEMES.dark;
 let currentTheme = THEMES.dark;
 let autoInterval = null;
 let autoTimeout = null;
-
-function applyCssVars(tokens) {
-  const root = document.documentElement;
-  const vars = tokensToCssVars(tokens);
-  Object.entries(vars).forEach(([key, value]) => {
-    root.style.setProperty(key, value);
-  });
-  root.style.backgroundColor = tokens.appBg;
-}
 
 function normalizePreference(value) {
   return VALID_PREFERENCES.has(value) ? value : THEMES.dark;
@@ -65,18 +55,8 @@ function emitThemeChange() {
 
 function applyResolvedTheme(resolved, { persist = true } = {}) {
   const next = resolved === THEMES.light ? THEMES.light : THEMES.dark;
-  const tokens = next === THEMES.light ? lightTheme : darkTheme;
-  const root = document.documentElement;
-
-  if (next === THEMES.dark) {
-    root.classList.add('dark');
-    root.style.colorScheme = 'dark';
-  } else {
-    root.classList.remove('dark');
-    root.style.colorScheme = 'light';
-  }
-
-  applyCssVars(tokens);
+  document.documentElement.dataset.theme = next;
+  document.documentElement.style.colorScheme = next;
   currentTheme = next;
 
   if (persist) {
@@ -253,4 +233,27 @@ export function getAutoScheduleInfo(now = new Date()) {
     lightStartHour: AUTO_LIGHT_START_HOUR,
     lightEndHour: AUTO_LIGHT_END_HOUR,
   };
+}
+
+const pointer = { x: 0, y: 0 };
+if (typeof window !== 'undefined') {
+  window.addEventListener('pointerdown', (event) => { pointer.x = event.clientX; pointer.y = event.clientY; }, true);
+}
+
+/** Yeni tema, son dokunulan noktadan daire olarak açılır. */
+export function animateTheme(change) {
+  const root = document.documentElement;
+  const before = root.dataset.theme;
+  if (!document.startViewTransition || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    change();
+    return;
+  }
+  const { x, y } = pointer;
+  root.style.setProperty('--tx', `${x}px`);
+  root.style.setProperty('--ty', `${y}px`);
+  root.style.setProperty('--tr', `${Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y))}px`);
+  root.toggleAttribute('data-theming', true);
+  const transition = document.startViewTransition(change);
+  transition.ready.then(() => { if (root.dataset.theme === before) transition.skipTransition(); }).catch(() => {});
+  transition.finished.finally(() => root.removeAttribute('data-theming'));
 }

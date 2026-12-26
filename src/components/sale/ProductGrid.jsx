@@ -1,172 +1,176 @@
-import { useEffect, useRef, useState } from 'react';
-import { saleBtn } from './ui/SaleModal';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { NotebookPen, Plus, Search, SlidersHorizontal } from 'lucide-react';
+import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
+import { EmptyState } from '@/components/arc/empty-state/empty-state';
+import { SearchField } from '@/components/arc/search-field/search-field';
+import { getChildCategories, getProductsForCategory, getRootCategories, normalizeParentId } from '../../lib/categoryTree';
+import { Chips, Loading, buzz, ic, low, swallowTap, tl } from '../ui/ui';
 
-export default function ProductGrid({
-  rootCategories,
-  subCategories,
-  products,
-  activeParentId,
-  activeCategoryId,
-  onParentClick,
-  onSubCategoryClick,
-  onProductClick,
-  onOpenAdditions,
-  onCreateNewAddition,
-  onEditAddition,
-  variantGroups,
-  bundleGroups,
-  tableInfo,
-  allProducts = [],
-  focusedProductId = null,
-  onFindProduct,
-  onSearchStart,
-  onSearchClear,
-}) {
-  const hasTable = Boolean(tableInfo?.name);
-  const showSubCategories = subCategories.length > 0;
-  const [query, setQuery] = useState('');
-  const productRefs = useRef(new Map());
-  useEffect(() => {
-    if (!focusedProductId) return;
-    const element = productRefs.current.get(String(focusedProductId));
-    element?.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
-  }, [focusedProductId, products]);
+const ALL = 'all';
+const LONG_PRESS_MS = 500;
+const MARK_MS = 2600;
+export const isBundleProduct = (product) => product.is_bundle === true || Number(product.is_bundle) === 1;
 
-  const renderCategoryPill = (cat, isActive) => (
-    <button
-      key={cat.id}
-      type="button"
-      onClick={() => onParentClick(cat.id)}
-      className={saleBtn.pill(isActive)}
-    >
-      {cat.name}
-    </button>
-  );
-
+/** Dokunuş ürünü ekler; sağ tık, uzun basış ya da köşedeki düğme not ve adet açar. */
+function Product({ product, marked, count, kind, onAdd, onOptions }) {
+  const press = useRef({});
+  const start = (event) => {
+    press.current.fired = false;
+    if (event.pointerType !== 'touch') return;
+    press.current.timer = setTimeout(() => { press.current.fired = true; swallowTap(); buzz(); onOptions(product); }, LONG_PRESS_MS);
+  };
+  const stop = () => clearTimeout(press.current.timer);
   return (
-    <div className="sale-win11-product-grid-wrap p-3 sm:p-4">
-      <header className="mb-3 flex items-center justify-between gap-3">
-        <h1 className="text-2xl font-bold text-white sm:text-3xl" />
-        {!hasTable && (
-          <div className="sale-product-tools flex items-center gap-2">
-            <label className="sr-only" htmlFor="sale-product-search">Ürün ara</label>
-            <input
-              id="sale-product-search"
-              type="search"
-              value={query}
-              onChange={(event) => {
-                const value = event.target.value;
-                if (value.trim() && !query.trim()) onSearchStart?.();
-                setQuery(value);
-                const term = value.trim().toLocaleLowerCase('tr-TR');
-                if (!term) {
-                  onSearchClear?.();
-                  return;
-                }
-                const product = allProducts.find((item) =>
-                  String(item.name || '').toLocaleLowerCase('tr-TR').includes(term)
-                );
-                if (product) onFindProduct?.(product);
-              }}
-              placeholder="Ürün ara…"
-              autoComplete="off"
-              className="min-h-10 w-36 rounded-lg border border-[var(--sale-border)] bg-[var(--sale-surface)] px-3 text-sm text-[var(--sale-fg)] outline-none placeholder:text-[var(--sale-fg-subtle)] focus:border-[var(--app-accent)] focus:ring-2 focus:ring-[var(--app-accent)] sm:w-48"
-            />
-            <button
-              type="button"
-              onClick={onEditAddition}
-              className={`${saleBtn.action('edit')}`}
-              title="Adisyon düzenle"
-            >
-              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-              </svg>
-              <span className="hidden sm:inline">Düzenle</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenAdditions}
-              className={saleBtn.action('secondary')}
-            >
-              Açık Adisyonlar
-            </button>
-            <button
-              type="button"
-              onClick={onCreateNewAddition}
-              className={`${saleBtn.action('round')}`}
-            >
-              +
-            </button>
-          </div>
-        )}
-      </header>
-
-      <div className="mb-3 overflow-x-auto pb-1 scrollbar-hide">
-        <div className="flex flex-wrap gap-2">
-          {rootCategories.map((cat) => {
-            const isActive = showSubCategories
-              ? activeParentId === cat.id
-              : activeCategoryId === cat.id;
-            return renderCategoryPill(cat, isActive);
-          })}
-        </div>
-      </div>
-
-      {showSubCategories && (
-        <div className="mb-3 flex gap-1.5 overflow-x-auto sale-subcat-rail pb-1 pl-3">
-          {subCategories.map((cat) => (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => onSubCategoryClick(cat.id)}
-              className={saleBtn.pill(activeCategoryId === cat.id && activeCategoryId !== activeParentId)}
-            >
-              {cat.name}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {products.length === 0 ? (
-        <div className="rounded-lg border border-[var(--sale-border)] bg-[var(--sale-surface)] py-16 text-center">
-          <p className="text-[var(--sale-fg-subtle)]">Bu kategoride ürün bulunmuyor.</p>
-        </div>
-      ) : (
-        <div className="sale-win11-product-grid">
-          {products.map((prod) => {
-            const hasVariants = variantGroups?.some((vg) => vg.product_id === prod.id);
-            const isBundle = prod.is_bundle === 1 || prod.is_bundle === '1' || prod.is_bundle === true
-              || bundleGroups?.some((bg) => Number(bg.product_id) === Number(prod.id));
-            return (
-              <div
-                key={prod.id}
-                ref={(element) => {
-                  if (element) productRefs.current.set(String(prod.id), element);
-                  else productRefs.current.delete(String(prod.id));
-                }}
-                onClick={() => onProductClick(prod)}
-                className={`sale-win11-product sale-win11-product-compact product-item cursor-pointer${isBundle ? ' sale-win11-product--menu' : ' relative'}`}
-                style={Number(focusedProductId) === Number(prod.id)
-                  ? { outline: '3px solid var(--app-accent)', outlineOffset: '2px' }
-                  : undefined}
-              >
-                {isBundle && (
-                  <span className="sale-win11-product-badge sale-win11-product-badge-menu">Menü</span>
-                )}
-                {hasVariants && !isBundle && (
-                  <span className="sale-win11-product-badge sale-win11-product-badge-variant" aria-hidden />
-                )}
-                <h3 className="sale-win11-product-name">{prod.name}</h3>
-                <p className="sale-win11-product-price">
-                  {prod.sell_price}
-                  {' '}
-                  ₺
-                </p>
-              </div>
-            );
-          })}
-        </div>
+    <div className="prod-w" data-marked={marked || undefined} onContextMenu={(event) => { event.preventDefault(); if (!press.current.fired) onOptions(product); }}>
+      <button
+        type="button"
+        className="prod"
+        data-has={count || undefined}
+        onPointerDown={start}
+        onPointerUp={stop}
+        onPointerLeave={stop}
+        onPointerCancel={stop}
+        onClick={() => { if (!press.current.fired) onAdd(product); press.current.fired = false; }}
+      >
+        <b>
+          {product.name}
+          {kind === 'variant' && <SlidersHorizontal size={15} strokeWidth={1.75} role="img" aria-label="seçenekli" />}
+        </b>
+        <span className="num">{kind === 'bundle' && 'Menü, '}{tl(product.sell_price)}</span>
+        <i className="cnt" aria-label={count ? `${count} adet eklendi` : undefined}>
+          {count ? <AnimatedCounter value={count} locale="tr-TR" /> : <Plus size={18} strokeWidth={1.75} aria-hidden />}
+        </i>
+      </button>
+      {!kind && (
+        <button type="button" className="prod-n" tabIndex={-1} aria-label={`${product.name}, not ve adet`} title="Not ve adet" onClick={() => onOptions(product)}>
+          <NotebookPen size={16} strokeWidth={1.75} aria-hidden />
+        </button>
       )}
     </div>
+  );
+}
+
+export default function ProductGrid({ categories, products, variantGroups, bundleGroups, counts, loading, onAdd, onOptions }) {
+  const [rootId, setRootId] = useState(ALL);
+  const [childId, setChildId] = useState(null);
+  const [query, setQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [mark, setMark] = useState(null);
+  const fieldRef = useRef(null);
+  const scrollRef = useRef(null);
+  const origin = useRef(null);
+
+  const roots = useMemo(() => getRootCategories(categories), [categories]);
+  const kinds = useMemo(() => {
+    const map = new Map();
+    variantGroups.forEach((group) => map.set(Number(group.product_id), 'variant'));
+    bundleGroups.forEach((group) => map.set(Number(group.product_id), 'bundle'));
+    products.forEach((product) => { if (isBundleProduct(product)) map.set(Number(product.id), 'bundle'); });
+    return map;
+  }, [products, variantGroups, bundleGroups]);
+
+  // Katalog yenilenince kaybolan kategori seçili kalmasın
+  const root = roots.find((item) => Number(item.id) === Number(rootId));
+  const children = root ? getChildCategories(categories, root.id) : [];
+  const child = children.find((item) => Number(item.id) === Number(childId));
+  const term = low(query.trim());
+
+  const groups = useMemo(() => {
+    const list = (root ? [root] : roots).map((item) => [
+      item.id,
+      child?.name || item.name,
+      getProductsForCategory(products, categories, child?.id ?? item.id, item.id),
+    ]);
+    if (!root) {
+      const listed = new Set(list.flatMap(([, , items]) => items));
+      const rest = products.filter((product) => !listed.has(product));
+      if (rest.length) list.push(['rest', 'Diğer', rest]);
+    }
+    return list;
+  }, [products, categories, roots, root, child]);
+  const empty = groups.every(([, , items]) => !items.length);
+
+  const missing = term && !products.some((product) => low(product.name).includes(term));
+
+  // Arama listeyi süzmez: ürünün kategorisini açar, ürünü gösterip işaretler. Silinince önceki kategoriye döner.
+  const find = (value) => {
+    setQuery(value);
+    const text = low(value.trim());
+    if (!text) {
+      if (origin.current) { setRootId(origin.current.rootId); setChildId(origin.current.childId); }
+      origin.current = null;
+      setMark(null);
+      return;
+    }
+    origin.current ??= { rootId, childId };
+    const product = products.find((item) => low(item.name) === text)
+      || products.find((item) => low(item.name).startsWith(text))
+      || products.find((item) => low(item.name).includes(text));
+    if (!product) { setMark(null); return; }
+    const category = categories.find((item) => Number(item.id) === Number(product.category_id));
+    const parentId = normalizeParentId(category?.parent_id);
+    setRootId(parentId ?? category?.id ?? ALL);
+    setChildId(parentId ? category.id : null);
+    setMark({ id: product.id });
+  };
+  const pick = (nextRoot, nextChild) => {
+    origin.current = null;
+    setRootId(nextRoot);
+    setChildId(nextChild);
+    setQuery('');
+    setMark(null);
+  };
+
+  useEffect(() => {
+    if (!mark) return undefined;
+    document.querySelectorAll('.sub .chips [aria-pressed=true]').forEach((chip) => chip.scrollIntoView({ block: 'nearest', inline: 'center' }));
+    scrollRef.current.querySelector('[data-marked]')?.scrollIntoView({
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+      block: 'center',
+    });
+    const timer = setTimeout(() => setMark(null), MARK_MS);
+    return () => clearTimeout(timer);
+  }, [mark]);
+
+  return (
+    <>
+      <div className="sub find" data-so={searching || term ? '' : undefined}>
+        <button type="button" className="sico" aria-label="Ürün ara" onClick={() => { flushSync(() => setSearching(true)); fieldRef.current.querySelector('input').focus(); }}><Search {...ic} /></button>
+        <Chips label="Kategori" value={root?.id ?? ALL} onChange={(id) => pick(id, null)} items={[[ALL, 'Tümü'], ...roots.map((item) => [item.id, item.name])]} />
+        <div className="sf" ref={fieldRef}>
+          <SearchField label="Ürün ara" placeholder="Ürün ara" value={query} onValueChange={find} autoComplete="off" />
+        </div>
+        <button type="button" className="sx" onClick={() => { setSearching(false); find(''); }}>Vazgeç</button>
+      </div>
+      {children.length > 0 && (
+        <div className="sub sub2">
+          <Chips label="Alt kategori" value={child?.id ?? ALL} onChange={(id) => pick(root.id, id === ALL ? null : id)} items={[[ALL, 'Hepsi'], ...children.map((item) => [item.id, item.name])]} />
+        </div>
+      )}
+      <div className="scroll" ref={scrollRef}>
+        {missing && <p className="soft miss" role="status">“{query.trim()}” bulunamadı</p>}
+        {loading && !products.length ? <Loading>Ürünler yükleniyor</Loading> : empty ? (
+          <EmptyState title="Bu kategoride ürün yok" description="Ürünleri yönetim panelinden ekleyebilirsiniz." />
+        ) : groups.map(([id, name, items]) => items.length > 0 && (
+          <section key={id} className="group">
+            <header><h2>{term && child ? `${root.name}, ${name}` : name}</h2></header>
+            <div className="grid p">
+              {items.map((product) => (
+                <Product
+                  key={product.id}
+                  product={product}
+                  marked={mark?.id === product.id}
+                  kind={kinds.get(Number(product.id))}
+                  count={counts.get(Number(product.id)) || 0}
+                  onAdd={onAdd}
+                  onOptions={onOptions}
+                />
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
+    </>
   );
 }

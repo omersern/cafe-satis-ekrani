@@ -1,127 +1,85 @@
-import { useCallback, useEffect } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
+import { Delete } from 'lucide-react';
+import { buzz, ic, keyBelongsToTarget } from '../ui/ui';
 
+const FRACTIONS = [1, 2, 3];
+
+/**
+ * Ekrandaki tuş takımı ve aynı işi yapan klavye: rakamlar, nokta/virgül, Backspace, Delete, Enter.
+ * Değer dışarıdan geldiyse (mevcut fiyat, kalan tutar) ilk rakam onun üstüne yazar.
+ * fraction/onFraction verilirse 1/1, 1/2, 1/3 düğmeleri de çıkar.
+ */
 export default function Keypad({
   value,
   onValueChange,
-  showFractionButtons = false,
-  cartTotals,
   disabled = false,
   integerOnly = false,
   keyboard = true,
   onEnter,
-  fluid = false,
+  fraction,
+  onFraction,
 }) {
-  const applyKey = useCallback((btnValue) => {
-    if (disabled) return;
-    let current = String(value);
-    if (btnValue === 'C') current = '0';
-    else if (btnValue === 'backspace') current = current.slice(0, -1) || '0';
-    else if (btnValue === '.') {
-      if (integerOnly) return;
-      if (!current.includes('.')) current += '.';
-    } else {
-      current = current === '0' && btnValue !== '.' ? String(btnValue) : current + String(btnValue);
-    }
-    if (integerOnly) {
-      current = current.replace(/\D/g, '') || '0';
-      if (current.length > 1 && current.startsWith('0')) {
-        current = String(parseInt(current, 10));
-      }
-    }
-    onValueChange(current);
-  }, [disabled, integerOnly, onValueChange, value]);
+  const typed = useRef(null);
 
-  const handleFractionClick = (fraction) => {
+  const applyKey = useCallback((key) => {
     if (disabled) return;
-    if (cartTotals?.remaining > 0) {
-      onValueChange(String(cartTotals.remaining / fraction));
+    const emit = (next) => { typed.current = next; onValueChange(next); };
+    const current = String(value);
+    if (key === 'C') { emit('0'); return; }
+    if (key === '<') { emit(current.slice(0, -1) || '0'); return; }
+    const base = current === typed.current ? current : '0';
+    if (key === '.') {
+      if (!integerOnly && !base.includes('.')) emit(`${base}.`);
+      return;
     }
-  };
+    if (/\.\d\d$/.test(base) || base.length >= 12) return;
+    emit(base === '0' ? key : base + key);
+  }, [disabled, integerOnly, onValueChange, value]);
 
   useEffect(() => {
     if (disabled || !keyboard) return undefined;
-
     const onKeyDown = (event) => {
-      const target = event.target;
-      const tag = target?.tagName?.toLowerCase();
-      if (target?.isContentEditable || ['input', 'textarea', 'select'].includes(tag)) return;
-
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return;
+      if (event.target instanceof Element && event.target.matches('input,textarea,select,[contenteditable]')) return;
+      if (document.querySelector('dialog[open],[role=menu],.npop')) return;
       if (event.key === 'Enter') {
-        if (!onEnter) return;
+        if (!onEnter || keyBelongsToTarget(event)) return;
         event.preventDefault();
-        onEnter();
+        if (!event.repeat) onEnter();
         return;
       }
-      if (event.key === 'Backspace') {
-        event.preventDefault();
-        applyKey('backspace');
-        return;
-      }
-      if (/^\d$/.test(event.key)) {
-        event.preventDefault();
-        applyKey(event.key);
-        return;
-      }
-      if (!integerOnly && (event.key === '.' || event.key === ',')) {
-        event.preventDefault();
-        applyKey('.');
-      }
+      const key = /^\d$/.test(event.key) ? event.key : { ',': '.', '.': '.', Backspace: '<', Delete: 'C' }[event.key];
+      if (!key) return;
+      event.preventDefault();
+      applyKey(key);
     };
-
     document.addEventListener('keydown', onKeyDown);
     return () => document.removeEventListener('keydown', onKeyDown);
-  }, [applyKey, disabled, integerOnly, keyboard, onEnter]);
+  }, [applyKey, disabled, keyboard, onEnter]);
 
-  const keyClass = fluid
-    ? 'flex h-10 w-full min-w-0 items-center justify-center rounded-lg border border-slate-600 bg-slate-700 text-base font-semibold text-white transition-colors hover:bg-slate-600 disabled:pointer-events-none disabled:opacity-40'
-    : 'flex h-10 w-20 shrink-0 items-center justify-center rounded-lg border border-slate-600 bg-slate-700 text-base font-semibold text-white transition-colors hover:bg-slate-600 disabled:pointer-events-none disabled:opacity-40';
-
-  const mainKeys = integerOnly
-    ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 'C', 0]
-    : [1, 2, 3, 4, 5, 6, 7, 8, 9, '.', 0];
+  const button = (key) => (
+    <button
+      key={key}
+      type="button"
+      className={key === 'C' ? 'fr' : undefined}
+      disabled={disabled}
+      aria-label={{ '<': 'Son rakamı sil', C: 'Temizle', '.': 'Virgül' }[key]}
+      onClick={() => { buzz(); applyKey(key); }}
+    >
+      {key === '<' ? <Delete {...ic} /> : key === '.' ? ',' : key}
+    </button>
+  );
+  const part = (n) => (
+    <button key={`f${n}`} type="button" className="fr" disabled={disabled} aria-pressed={fraction === n} aria-label={n === 1 ? 'Kalanın tamamı' : `Kalanın ${n} de 1'i`} onClick={() => onFraction(n)}>
+      1/{n}
+    </button>
+  );
+  const last = integerOnly ? 'C' : '.';
+  const rows = [['1', '2', '3'], ['4', '5', '6'], ['7', '8', '9'], [last, '0', '<']];
 
   return (
-    <div className={`flex w-full items-center justify-center ${fluid ? '' : 'gap-2'} ${disabled ? 'opacity-60' : ''}`}>
-      <div className={`grid w-full grid-cols-3 gap-2 ${fluid ? '' : 'max-w-max'}`}>
-        {mainKeys.map((num) => (
-          <button
-            key={String(num)}
-            type="button"
-            disabled={disabled}
-            onClick={() => applyKey(num)}
-            className={`${keyClass}${num === 'C' ? ' text-xs font-bold' : ''}`}
-          >
-            {num}
-          </button>
-        ))}
-        <button type="button" disabled={disabled} onClick={() => applyKey('backspace')} className={keyClass} aria-label="Sil">
-          <svg width={16} height={16} viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} fill="none">
-            <path d="M21 4H8l-7 8 7 8h13a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2z" />
-            <line x1={18} y1={9} x2={12} y2={15} />
-            <line x1={12} y1={9} x2={18} y2={15} />
-          </svg>
-        </button>
-      </div>
-
-      {showFractionButtons && (
-        <div className="grid grid-cols-1 gap-2">
-          <button type="button" disabled={disabled} onClick={() => applyKey('C')} className={`${keyClass} text-xs font-bold`}>
-            C
-          </button>
-          {[1, 2, 3].map((f) => (
-            <button
-              key={f}
-              type="button"
-              disabled={disabled}
-              onClick={() => handleFractionClick(f)}
-              className={`${keyClass} text-xs font-bold`}
-            >
-              1/
-              {f}
-            </button>
-          ))}
-        </div>
-      )}
+    <div className="keys" data-wide={onFraction ? '' : undefined}>
+      {rows.map((row, i) => [...row.map(button), onFraction && (i < 3 ? part(FRACTIONS[i]) : button('C'))])}
     </div>
   );
 }

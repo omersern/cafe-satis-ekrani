@@ -1,7 +1,8 @@
+import { Maximize } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { queueCommand } from '../lib/api';
 import { getCloudScreenWsUrl } from '../lib/cloudClient';
-import useEscapeClose from '../hooks/useEscapeClose';
+import { Button, Loading, Modal, ModalHead, ic } from './ui/ui';
 
 const RECONNECT_MIN_MS = 1000;
 const RECONNECT_MAX_MS = 10000;
@@ -22,7 +23,6 @@ export default function ScreenViewerModal({ computer, onClose }) {
   const socketRef = useRef(null);
   const moveFrameRef = useRef(0);
   const pendingMoveRef = useRef(null);
-  useEscapeClose(onClose, !controlling);
 
   const send = useCallback((payload) => {
     const socket = socketRef.current;
@@ -256,42 +256,20 @@ export default function ScreenViewerModal({ computer, onClose }) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 p-3"
-      style={{ position: 'fixed', inset: 0, zIndex: 100 }}
-      role="dialog"
-      aria-modal="true"
-    >
-      <div
-        ref={shellRef}
-        className="screen-viewer-shell flex flex-col overflow-hidden rounded-2xl shadow-2xl"
-        style={{
-          width: 'calc(100vw - 1.5rem)',
-          height: 'calc(100vh - 1.5rem)',
-          maxWidth: '1800px',
-          minWidth: 0,
-          minHeight: 'min(480px, calc(100vh - 1.5rem))',
-          backgroundColor: 'var(--app-card-bg)',
-        }}
-      >
-        <header className="screen-viewer-header flex h-[68px] shrink-0 items-center gap-4 px-5 sm:px-6">
-          <div className="min-w-0 flex-1">
-            <h2 className="truncate text-base font-semibold tracking-tight">{computer.name}</h2>
-            <div className="screen-viewer-meta mt-1 flex items-center gap-3 text-xs">
-              <span className="inline-flex items-center gap-1.5"><i className={`h-1.5 w-1.5 rounded-full ${connected ? 'bg-emerald-400' : 'bg-red-400'}`} />{connected ? 'Bağlı' : 'Bağlantı yok'}</span>
-              {connected && hasFrame && <span>{fps > 1 ? `${fps} FPS` : 'Ekran sabit'}</span>}{controlling && <span className="font-semibold text-[var(--app-accent)]">Uzaktan kontrol etkin</span>}
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button className={`screen-viewer-control-btn min-h-10 rounded-lg px-4 text-sm font-semibold ${controlling ? 'is-active' : ''}`} onClick={toggleControl} disabled={!connected || !hasFrame}>{controlling ? 'Yönetimi bırak' : 'Yönetimi devral'}</button>
-            <button className="screen-viewer-secondary-btn min-h-10 rounded-lg px-4 text-sm font-semibold" onClick={() => shellRef.current?.requestFullscreen?.()}>Tam ekran</button>
-            <button className="screen-viewer-close-btn grid h-10 w-10 place-items-center rounded-lg text-lg" onClick={onClose} aria-label="Kapat">✕</button>
-          </div>
-        </header>
-        <main className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-black" style={{ flex: '1 1 0%', minHeight: 0, backgroundColor: '#000', containerType: 'size' }}>
+    <Modal title={`${computer.name} ekranı`} className="view" escape={!controlling} onClose={onClose}>
+      <div className="view-in" ref={shellRef}>
+        <ModalHead
+          title={computer.name}
+          sub={[connected ? 'Bağlı' : 'Bağlantı yok', connected && hasFrame && (fps > 1 ? `saniyede ${fps} kare` : 'ekran sabit')].filter(Boolean).join(', ')}
+          onClose={onClose}
+        >
+          <Button variant={controlling ? 'secondary' : 'primary'} disabled={!connected || !hasFrame} onClick={toggleControl}>{controlling ? 'Yönetimi bırak' : 'Yönetimi devral'}</Button>
+          <Button variant="secondary" iconOnly aria-label="Tam ekran" title="Tam ekran" onClick={() => shellRef.current?.requestFullscreen?.()}><Maximize {...ic} /></Button>
+        </ModalHead>
+        <div className="scr" data-c={controlling || undefined}>
           <div
             ref={imageSurfaceRef}
-            className={`relative shrink-0 overflow-hidden ${controlling ? 'cursor-none ring-2 ring-inset ring-blue-500/70' : ''}`}
+            className="scr-v"
             style={{ width: `min(100cqw, 100cqh * ${ratio})`, aspectRatio: ratio, visibility: hasFrame ? 'visible' : 'hidden' }}
             tabIndex={controlling ? 0 : -1}
             onPointerMove={(e) => pointer(e, 'move')}
@@ -300,18 +278,14 @@ export default function ScreenViewerModal({ computer, onClose }) {
             onContextMenu={(e) => { if (controlling) e.preventDefault(); }}
             onPointerCancel={(e) => pointer(e, 'up')}
           >
-            <canvas ref={canvasRef} className="h-full w-full select-none" />
-            <span
-              ref={cursorRef}
-              className="pointer-events-none absolute left-0 top-0 z-10 hidden h-3.5 w-3.5 rounded-full border-2 border-white bg-sky-500 shadow"
-            />
+            <canvas ref={canvasRef} />
+            <span ref={cursorRef} className="scr-m" />
           </div>
-          {!hasFrame && <div className="absolute inset-0 grid place-items-center"><div className="text-center"><span className="mx-auto block h-7 w-7 animate-spin rounded-full border-2 border-zinc-700 border-t-blue-400" /><p className="mt-3 text-sm text-zinc-400">Client yayını başlatılıyor…</p></div></div>}
-          {controlling && <div className="pointer-events-none absolute left-4 top-4 rounded-full border border-blue-400/30 bg-blue-500/90 px-3 py-1.5 text-xs font-semibold shadow-lg">Kontrol sizde</div>}
-          {error && <span className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg border border-white/10 bg-zinc-900/95 px-4 py-2 text-xs text-zinc-300 shadow-xl">{error}</span>}
-        </main>
-        <footer className="screen-viewer-footer flex min-h-11 shrink-0 items-center justify-between gap-4 px-5 text-xs"><span>{controlling ? 'Fare ve klavye girişleri uzak bilgisayara gönderiliyor.' : 'Ekranı izliyorsunuz. İşlem yapmak için yönetimi devralın.'}</span>{controlling && <span>ESC uzak bilgisayara gönderilir</span>}</footer>
+          {!hasFrame && <Loading>Ekran görüntüsü bekleniyor</Loading>}
+          {error && <p className="scr-e" role="status">{error}</p>}
+        </div>
+        <footer className="soft view-f">{controlling ? 'Fare ve klavye bu bilgisayara gidiyor. Escape de oraya gönderilir.' : 'Ekranı izliyorsunuz. İşlem yapmak için yönetimi devralın.'}</footer>
       </div>
-    </div>
+    </Modal>
   );
 }

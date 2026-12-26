@@ -15,6 +15,7 @@ import Settings from './pages/Settings';
 import Reservations from './pages/Reservations';
 import Setup from './pages/Setup';
 import Splash from './pages/Splash';
+import { Loading } from './components/ui/ui';
 import { getCloudStatus } from './lib/cloudClient';
 
 function Protected({ children }) {
@@ -50,11 +51,7 @@ function RootRedirect() {
   }, []);
 
   if (!target) {
-    return (
-      <div className="cafe-gradient-bg flex min-h-screen items-center justify-center">
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-      </div>
-    );
+    return <Loading />;
   }
 
   return <Navigate to={target} replace />;
@@ -80,11 +77,7 @@ function RequirePaired({ children }) {
   }, []);
 
   if (state.loading) {
-    return (
-      <div className="cafe-gradient-bg flex min-h-screen items-center justify-center">
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-      </div>
-    );
+    return <Loading />;
   }
 
   if (!state.paired) {

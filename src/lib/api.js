@@ -227,10 +227,6 @@ export async function listTableTimers() {
   return cloudJson('/cafeapp/timers');
 }
 
-export async function listOpenAdditions() {
-  return cloudJson('/app/addition/list?with_tables=1');
-}
-
 export async function startTableTimer(tableId, payload = {}) {
   return cloudJson('/cafeapp/timers/start', {
     method: 'POST',

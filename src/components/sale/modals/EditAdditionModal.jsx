@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { apiJson } from '../../../lib/api';
 import { saleApi } from '../../../lib/saleApi';
 import Keypad from '../Keypad';
-import { SaleModalOverlay } from '../ui/SaleModal';
+import { Button, Head } from '../../ui/ui';
 
 export default function EditAdditionModal({ onClose, onSelectAddition, onError, onConfirm }) {
   const [additionId, setAdditionId] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState('');
+  useEscapeClose(isLoading ? undefined : onClose);
 
   const handleKeypadChange = useCallback((value) => {
     const normalized = value === '0' ? '' : value.replace(/^0+(?=\d)/, '');
@@ -62,8 +64,8 @@ export default function EditAdditionModal({ onClose, onSelectAddition, onError, 
       }
 
       onConfirm?.({
-        title: 'Kapalı adisyon',
-        message: `#${additionId} yeniden açılsın mı? Düzenleme modunda devam edeceksiniz.`,
+        title: `Adisyon ${additionId} yeniden açılsın mı?`,
+        message: 'Düzenleme modunda açılır. İsterseniz eski haline döndürebilirsiniz.',
         tone: 'primary',
         confirmLabel: 'Yeniden aç',
         onConfirm: () => proceedReopen(additionId),
@@ -76,73 +78,18 @@ export default function EditAdditionModal({ onClose, onSelectAddition, onError, 
   }, [additionId, onConfirm, proceedReopen]);
 
   const canSubmit = !isLoading && Boolean(additionId);
-  const displayValue = additionId || '—';
 
   return (
-    <SaleModalOverlay
-      onClose={isLoading ? undefined : onClose}
-      className="be-edit-addition-overlay max-w-none"
-      zIndex="z-[55]"
-    >
-      <div className="compact-session-modal be-edit-addition-modal">
-        <div className="compact-modal-head">
-          <div>
-            <h2>Adisyon düzenle</h2>
-            <p>Kapalı adisyon numarasını girin</p>
-          </div>
-          <button type="button" onClick={onClose} disabled={isLoading} aria-label="Kapat">×</button>
-        </div>
-
-        <div className="compact-modal-body">
-          <div className="be-edit-addition-note">
-            <span className="be-edit-addition-note-icon" aria-hidden>✎</span>
-            <p>
-              Yalnızca <strong>kapalı</strong> adisyonlar düzenlenebilir. Yeniden açıldığında ürün ekleyip
-              çıkarabilir, ardından tekrar kapatabilirsiniz.
-            </p>
-          </div>
-
-          <div className="be-edit-addition-display" aria-live="polite">
-            <span className="be-edit-addition-label">Adisyon no</span>
-            <span className={`be-edit-addition-value${additionId ? '' : ' is-empty'}`}>
-              {additionId ? `#${displayValue}` : displayValue}
-            </span>
-          </div>
-
-          {!error && !additionId && (
-            <p className="be-edit-addition-hint">Numarayı tuş takımından girin · Enter ile devam</p>
-          )}
-
-          {error ? (
-            <p className="compact-error" role="alert">{error}</p>
-          ) : null}
-
-          <div className="be-keypad">
-            <Keypad
-              value={additionId || '0'}
-              onValueChange={handleKeypadChange}
-              integerOnly
-              disabled={isLoading}
-              onEnter={canSubmit ? handleSearch : undefined}
-              fluid
-            />
-          </div>
-        </div>
-
-        <div className="compact-modal-footer be-edit-addition-footer">
-          <button type="button" onClick={onClose} disabled={isLoading} className="be-button secondary">
-            Vazgeç
-          </button>
-          <button
-            type="button"
-            onClick={handleSearch}
-            disabled={!canSubmit}
-            className="be-button primary"
-          >
-            {isLoading ? 'Kontrol ediliyor…' : 'Devam et'}
-          </button>
-        </div>
+    <>
+      <Head title="Kapalı adisyonu düzenle" sub="Yeniden açar, ürün ekleyip çıkarabilirsiniz" back={onClose} />
+      <div className="pb">
+        <div className="due"><b className="due-n num" data-type="" aria-live="polite">{additionId || '0'}</b><small>Adisyon numarası</small></div>
+        <Keypad value={additionId || '0'} onValueChange={handleKeypadChange} integerOnly disabled={isLoading} onEnter={canSubmit ? handleSearch : undefined} />
       </div>
-    </SaleModalOverlay>
+      <footer className="pf">
+        {error && <div className="err" role="alert">{error}</div>}
+        <Button size="lg" loading={isLoading} disabled={!canSubmit} onClick={handleSearch}>Adisyonu bul</Button>
+      </footer>
+    </>
   );
 }

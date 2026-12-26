@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Navigate } from 'react-router-dom';
 import { getDayOpenStatus } from '../lib/api';
 import { ROUTES } from '../lib/routes';
+import { Loading } from './ui/ui';
 
 /**
  * Gün cloud'da açık değilse satış (ve benzeri) ekranına girilmez → Gün işlemleri.
@@ -26,11 +27,7 @@ export default function RequireDayOpen({ children }) {
   }, []);
 
   if (state.loading) {
-    return (
-      <div className="cafe-gradient-bg flex min-h-screen items-center justify-center">
-        <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/20 border-t-white" />
-      </div>
-    );
+    return <main className="main"><Loading /></main>;
   }
 
   if (!state.open) {

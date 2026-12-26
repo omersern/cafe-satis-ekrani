@@ -1,32 +1,27 @@
 import { useCallback, useEffect, useState } from 'react';
-import MetroShell from '../components/metro/MetroShell';
-import { apiJson, money } from '../lib/api';
+import { useNavigate } from 'react-router-dom';
+import { ChevronLeft, ChevronRight, RotateCcw } from 'lucide-react';
+import { EmptyState } from '@/components/arc/empty-state/empty-state';
+import { SearchField } from '@/components/arc/search-field/search-field';
+import ConfirmDialog from '../components/sale/ui/ConfirmDialog';
+import { Button, Head, Loading, Top, pull, sm, tl } from '../components/ui/ui';
+import { useAuth } from '../context/AuthContext';
 import useEscapeClose from '../hooks/useEscapeClose';
+import { apiJson } from '../lib/api';
+import { PERMS } from '../lib/permissions';
+import { ROUTES } from '../lib/routes';
+import { saleApi } from '../lib/saleApi';
 
-function tableLabel(addition) {
-  const category = addition?.table_category;
-  const name = addition?.table_name;
-  if (category && name) return `${category} / ${name}`;
-  return name || category || '—';
-}
-
-function Status({ value }) {
-  const open = Number(value) === 0;
-  return (
-    <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
-      open
-        ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-        : 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-    }`}>
-      {open ? 'Açık' : 'Kapalı'}
-    </span>
-  );
-}
+const tableLabel = (addition) => [addition?.table_category, addition?.table_name].filter(Boolean).join(', ') || 'Hızlı satış';
 
 export default function AdditionReports() {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
-  const [page, setPage] = useState(1);
+  const [term, setTerm] = useState(''); // listelenen arama
+  const [confirmReopen, setConfirmReopen] = useState(false);
+  const [reopening, setReopening] = useState(false);
+  const navigate = useNavigate();
+  const { can } = useAuth();
   const [pagination, setPagination] = useState({ page: 1, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -52,6 +47,7 @@ export default function AdditionReports() {
   }, []);
 
   useEffect(() => { load(1, ''); }, [load]);
+  const find = (value) => { setSearch(value); setTerm(value); load(1, value); };
 
   const loadDetail = async (addition) => {
     setDetail({ addition, data: null });
@@ -70,104 +66,132 @@ export default function AdditionReports() {
     }
   };
 
+  /** Kapalı adisyonu düzenleme modunda satış ekranında açar. */
+  const reopen = async (id) => {
+    setReopening(true);
+    setError('');
+    try {
+      await saleApi('/app/addition/reopen', { method: 'POST', body: JSON.stringify({ addition_id: id }) });
+      await Promise.all(['table_id', 'table_id_name', 'table_category_name', 'station_meta'].map((key) => window.env.removeKey(key)));
+      await window.env.addKey('addition_id', id);
+      await window.env.addKey('is_edit_mode', true);
+      navigate(ROUTES.sale);
+    } catch (err) {
+      setError(err.message || 'Adisyon yeniden açılamadı.');
+      setReopening(false);
+    }
+  };
+
+  const shown = detail?.data?.addition || detail?.addition;
   return (
-    <MetroShell title="Adisyon Raporu" subtitle="Satış ve ödeme detayları">
-      <div className="win11-metro-inner">
-        {error && <div className="win11-metro-banner win11-metro-banner-warn mb-4">{error}</div>}
-        <form
-          className="mb-4 flex gap-2"
-          onSubmit={(event) => { event.preventDefault(); setPage(1); load(1, search); }}
-        >
-          <input
-            className="cafe-input min-w-0 flex-1"
-            inputMode="numeric"
-            placeholder="Adisyon numarası ile ara…"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-          <button type="submit" className="cafe-btn cafe-btn-primary">Ara</button>
-          {search && (
-            <button type="button" className="cafe-btn cafe-btn-ghost" onClick={() => { setSearch(''); setPage(1); load(1, ''); }}>
-              Temizle
-            </button>
-          )}
-        </form>
-
-        <section className="win11-metro-card overflow-hidden">
-          <div className="win11-metro-card-header">
-            <h2 className="win11-metro-card-title">Adisyonlar</h2>
-            <span className="ml-auto text-sm opacity-60">{pagination.total} kayıt</span>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="cafe-table min-w-[850px]">
-              <thead><tr><th>No.</th><th>Saat</th><th>Masa</th><th>Ürün</th><th>Ödeme</th><th>Tutar</th><th>Durum</th><th /></tr></thead>
-              <tbody>
-                {loading && <tr><td colSpan={8}>Yükleniyor…</td></tr>}
-                {!loading && rows.length === 0 && <tr><td colSpan={8}>Adisyon bulunamadı.</td></tr>}
-                {!loading && rows.map((addition) => (
-                  <tr key={addition.id}>
-                    <td>#{addition.id}</td>
-                    <td>{addition.time?.slice(0, 5) || '—'}</td>
-                    <td>{tableLabel(addition)}</td>
-                    <td>{addition.product_count ?? 0}</td>
-                    <td>{addition.payment_methods || '—'}</td>
-                    <td className="font-semibold">{money(addition.total_sales)}</td>
-                    <td><Status value={addition.status} /></td>
-                    <td><button type="button" className="cafe-btn cafe-btn-ghost" onClick={() => loadDetail(addition)}>Detay</button></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          {pagination.totalPages > 1 && (
-            <div className="flex items-center justify-between border-t border-[var(--win11-metro-border)] p-4">
-              <span className="text-sm opacity-60">Sayfa {pagination.page} / {pagination.totalPages}</span>
-              <div className="flex gap-2">
-                <button type="button" className="cafe-btn cafe-btn-ghost" disabled={page <= 1} onClick={() => { const next = page - 1; setPage(next); load(next, search); }}>Önceki</button>
-                <button type="button" className="cafe-btn cafe-btn-ghost" disabled={page >= pagination.totalPages} onClick={() => { const next = page + 1; setPage(next); load(next, search); }}>Sonraki</button>
+    <main className="main">
+      <Top
+        title="Adisyonlar"
+        right={(
+          <form className="w240" role="search" onSubmit={(event) => { event.preventDefault(); find(search); }}>
+            <SearchField
+              label="Adisyon numarası"
+              placeholder="Numara yazıp Enter"
+              inputMode="numeric"
+              enterKeyHint="search"
+              value={search}
+              onValueChange={(value) => { if (!value && term) find(''); else setSearch(value); }}
+              autoComplete="off"
+            />
+          </form>
+        )}
+      />
+      <div className="split" data-d={detail ? '' : undefined} onClick={(event) => { if (event.target === event.currentTarget) setDetail(null); }}>
+        <div className="scroll">
+          {error && <p className="err" role="alert"><span>{error}</span><Button variant="secondary" size="sm" onClick={() => load(pagination.page, term)}>Tekrar dene</Button></p>}
+          <div className="sheet tbl bl">
+            {rows.length > 0 && (
+              <table>
+                <thead><tr><th>No</th><th>Saat</th><th>Masa</th><th className="r">Ürün</th><th className="hide">Ödeme</th><th className="r">Tutar</th><th>Durum</th></tr></thead>
+                <tbody>
+                  {rows.map((addition) => (
+                    <tr key={addition.id} data-on={detail?.addition.id === addition.id || undefined} onClick={() => loadDetail(addition)}>
+                      <td><button type="button" className="lnk num" aria-label={`Adisyon ${addition.id} detayı`}>{addition.id}</button></td>
+                      <td className="num">{addition.time?.slice(0, 5) || ''}</td>
+                      <td>{tableLabel(addition)}</td>
+                      <td className="num r">{addition.product_count ?? 0}</td>
+                      <td className="hide">{addition.payment_methods || <span className="soft">Alınmadı</span>}</td>
+                      <td className="num r">{tl(addition.total_sales)}</td>
+                      <td>{Number(addition.status) === 0 ? <span className="st" data-o="">Açık</span> : <span className="st">Kapalı</span>}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {loading && !rows.length && <Loading />}
+            {!loading && !rows.length && (
+              <div className="none2">
+                <EmptyState
+                  title={term ? `${term} numaralı adisyon bulunamadı` : 'Bugün kapanan adisyon yok'}
+                  description={term ? 'Numarayı kontrol edin ya da aramayı temizleyin.' : 'Hesabı kapanan adisyonlar burada listelenir.'}
+                  action={term ? <Button variant="secondary" onClick={() => find('')}>Aramayı temizle</Button> : undefined}
+                />
               </div>
+            )}
+          </div>
+          {rows.length > 0 && (
+            <div className="pager">
+              <span className="soft num">{pagination.total} kayıt, sayfa {pagination.page} / {pagination.totalPages}</span>
+              <i className="grow" />
+              <Button variant="secondary" disabled={loading || pagination.page <= 1} onClick={() => load(pagination.page - 1, term)}><ChevronLeft {...sm} />Önceki</Button>
+              <Button variant="secondary" disabled={loading || pagination.page >= pagination.totalPages} onClick={() => load(pagination.page + 1, term)}>Sonraki<ChevronRight {...sm} /></Button>
             </div>
           )}
-        </section>
-      </div>
-
-      {detail && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4" onMouseDown={(event) => { if (event.target === event.currentTarget) setDetail(null); }}>
-          <section className="win11-metro-card flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden" role="dialog" aria-modal="true" aria-label="Adisyon detayı">
-            <div className="win11-metro-card-header">
-              <div className="min-w-0">
-                <h2 className="win11-metro-card-title">Adisyon #{detail.addition.id}</h2>
-                <p className="text-sm opacity-70">{tableLabel(detail.data?.addition || detail.addition)}</p>
-              </div>
-              <button type="button" className="cafe-icon-btn ml-auto" aria-label="Kapat" onClick={() => setDetail(null)}>×</button>
-            </div>
-            <div className="metro-scroll overflow-y-auto p-5">
-              {detailLoading && <p>Yükleniyor…</p>}
+        </div>
+        {detail && (
+          <section
+            key={detail.addition.id}
+            className="det"
+            aria-label={`Adisyon ${detail.addition.id}`}
+            onPointerDown={(event) => { if (event.target.closest('.ph')) pull(event, event.currentTarget, () => setDetail(null)); }}
+          >
+            <Head title={`Adisyon ${detail.addition.id}`} sub={[tableLabel(shown), detail.addition.time?.slice(0, 5)].filter(Boolean).join(', ')} close={() => setDetail(null)} />
+            <div className="pb">
+              {detailLoading && <Loading />}
               {!detailLoading && detail.data && (
-                <div className="space-y-5">
-                  <div>
-                    <h3 className="mb-2 font-semibold">Ürünler</h3>
+                <>
+                  <div className="dl">
+                    <h3>Ürünler</h3>
                     {detail.data.products?.map((product) => (
-                      <div key={product.id} className="flex items-start justify-between gap-4 border-b border-[var(--win11-metro-border)] py-2">
-                        <div className="min-w-0">
-                          <div>{product.amount}× {product.product_name}</div>
-                          {product.variant_display && (
-                            <div className="mt-1 text-sm text-[var(--win11-metro-text-muted)]">
-                              {product.variant_display}
-                            </div>
-                          )}
-                        </div>
-                        <strong className="shrink-0">{money(Number(product.price) * Number(product.amount))}</strong>
+                      <div key={product.id} className="kv">
+                        <span>{Number(product.amount) !== 1 && `${Number(product.amount)} `}{product.product_name}{product.variant_display && <small>{product.variant_display}</small>}</span>
+                        <span className="num">{tl(Number(product.price) * Number(product.amount))}</span>
                       </div>
                     ))}
                   </div>
-                  <div><h3 className="mb-2 font-semibold">Ödemeler</h3>{detail.data.payments?.map((payment) => <div key={payment.id} className="flex justify-between border-b border-[var(--win11-metro-border)] py-2"><span>{payment.payment_method_name || 'Ödeme'}</span><strong>{money(payment.amount)}</strong></div>)}</div>
-                </div>
+                  <div className="dl">
+                    <h3>Ödemeler</h3>
+                    {detail.data.payments?.map((payment) => (
+                      <div key={payment.id} className="kv"><span>{payment.payment_method_name || 'Ödeme'}</span><span className="num">{tl(payment.amount)}</span></div>
+                    ))}
+                    {!detail.data.payments?.length && <p className="soft">Ödeme alınmadı.</p>}
+                  </div>
+                </>
               )}
             </div>
+            <footer className="pf">
+              <div className="sum"><span>Toplam</span><b className="num tot">{tl(detail.addition.total_sales)}</b></div>
+              {can(PERMS.SELL_PRODUCTS) && Number(detail.addition.status) === 1 && (
+                <Button variant="secondary" size="lg" loading={reopening} onClick={() => setConfirmReopen(true)}><RotateCcw {...sm} />Yeniden aç</Button>
+              )}
+            </footer>
           </section>
-        </div>
-      )}
-    </MetroShell>
+        )}
+      </div>
+      <ConfirmDialog
+        open={confirmReopen && Boolean(detail)}
+        title={`Adisyon ${detail?.addition.id} yeniden açılsın mı?`}
+        message="Satış ekranında düzenleme modunda açılır. İsterseniz eski haline döndürebilirsiniz."
+        confirmLabel="Yeniden aç"
+        tone="primary"
+        onConfirm={() => reopen(detail.addition.id)}
+        onCancel={() => setConfirmReopen(false)}
+      />
+    </main>
   );
 }

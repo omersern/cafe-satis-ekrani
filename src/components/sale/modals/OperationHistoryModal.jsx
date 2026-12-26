@@ -1,8 +1,9 @@
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from '../ui/SaleModal';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { buildBundleDisplay, buildVariantDisplay } from '../../../lib/additionFormat';
+import { Head, tl } from '../../ui/ui';
 
 function tableLabel(category, name) {
-  if (!name) return '—';
+  if (!name) return 'Masasız';
   return category ? `${category} / ${name}` : name;
 }
 
@@ -33,9 +34,7 @@ const labels = {
   restore: 'Adisyon geri yüklendi',
 };
 
-function money(value) {
-  return `${Number(value || 0).toLocaleString('tr-TR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₺`;
-}
+const money = tl;
 
 function bundleDisplay(value) {
   if (Array.isArray(value)) return buildBundleDisplay(value);
@@ -45,73 +44,53 @@ function bundleDisplay(value) {
 function eventDetail(item, variantGroups, variants) {
   const detail = item.details && typeof item.details === 'object' ? item.details : item;
   if (item.action === 'table_transfer') {
-    return `${tableLabel(detail.from_table_category, detail.from_table_name)} → ${tableLabel(detail.to_table_category, detail.to_table_name)}`;
+    return `${tableLabel(detail.from_table_category, detail.from_table_name)} masasından ${tableLabel(detail.to_table_category, detail.to_table_name)} masasına`;
   }
-  if (item.action === 'product_qty_change') return `${detail.product_name || 'Ürün'}: ${detail.old_amount} → ${detail.new_amount}`;
-  if (item.action === 'product_price_change') return `${detail.product_name || 'Ürün'}: ${money(detail.old_price)} → ${money(detail.new_price)}`;
+  if (item.action === 'product_qty_change') return `${detail.product_name || 'Ürün'}, ${detail.old_amount} adetten ${detail.new_amount} adede`;
+  if (item.action === 'product_price_change') return `${detail.product_name || 'Ürün'}, ${money(detail.old_price)} yerine ${money(detail.new_price)}`;
   if (['product_add', 'product_remove', 'product_sale'].includes(item.action)) {
-    return `${detail.product_name || 'Ürün'} · ${detail.amount || 1} adet${detail.price != null ? ` · ${money(detail.price)}` : ''}`;
+    return `${detail.product_name || 'Ürün'}, ${detail.amount || 1} adet${detail.price != null ? `, ${money(detail.price)}` : ''}`;
   }
   if (['payment', 'payment_add', 'payment_delete'].includes(item.action)) {
-    return `${detail.payment_method_name || 'Ödeme'} · ${money(detail.amount)}`;
+    return `${detail.payment_method_name || 'Ödeme'}, ${money(detail.amount)}`;
   }
-  if (item.action === 'discount_apply') return `${detail.discount_type === 'percent' ? `%${detail.discount_value}` : money(detail.discount_value)} · ${money(detail.discount_amount)} indirim`;
-  if (item.action === 'settings_change' && detail.field === 'name') return `${detail.old_name || 'Adsız'} → ${detail.new_name || 'Adsız'}`;
+  if (item.action === 'discount_apply') return `${detail.discount_type === 'percent' ? `%${detail.discount_value}` : money(detail.discount_value)}, ${money(detail.discount_amount)} indirim`;
+  if (item.action === 'settings_change' && detail.field === 'name') return `Yeni ad: ${detail.new_name || 'Adsız'}, eskisi: ${detail.old_name || 'Adsız'}`;
   if (item.action === 'settings_change' && detail.field === 'customer_add') return 'Müşteri eklendi';
   if (item.action === 'settings_change' && detail.field === 'customer_remove') return 'Müşteri kaldırıldı';
-  if (item.action === 'print' && detail.total != null) return `${detail.product_count || 0} ürün · ${money(detail.total)}`;
+  if (item.action === 'print' && detail.total != null) return `${detail.product_count || 0} ürün, ${money(detail.total)}`;
   return null;
 }
 
+const PRODUCT_ACTIONS = ['product_add', 'product_remove', 'product_sale'];
+
 export default function OperationHistoryModal({ history = [], variantGroups = [], variants = [], onClose }) {
+  useEscapeClose(onClose);
   return (
-    <SaleModalOverlay onClose={onClose} className="max-w-lg">
-      <SaleModalHeader
-        title="İşlem geçmişi"
-        subtitle={`${history.length} işlem`}
-        onClose={onClose}
-      />
-      <SaleModalBody>
-        {history.length === 0 ? (
-          <p className="py-8 text-center text-sm text-[var(--sale-fg-subtle)]">
-            Bu adisyonda kayıtlı işlem bulunmuyor.
-          </p>
-        ) : (
-          <div className="space-y-3">
-            {history.map((item, index) => (
-              <div key={`${item.occurred_at || item.date || ''}-${index}`} className="rounded-xl border border-[var(--sale-border)] bg-[var(--sale-surface)] p-4">
-                <div className="flex items-start gap-3">
-                  <span className="mt-2 h-2.5 w-2.5 shrink-0 rounded-full bg-[var(--app-accent)]" />
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[var(--sale-fg)]">{labels[item.action] || item.label || item.action || 'İşlem'}</p>
-                    {eventDetail(item, variantGroups, variants) && <p className="mt-1 text-sm text-[var(--sale-fg-muted)]">{eventDetail(item, variantGroups, variants)}</p>}
-                    {['product_add', 'product_remove', 'product_sale'].includes(item.action) && (() => {
-                      const detail = item.details && typeof item.details === 'object' ? item.details : item;
-                      const variantText = buildVariantDisplay(detail.variants || detail.selected_variants, variantGroups, variants);
-                      const bundleText = bundleDisplay(detail.bundle_data);
-                      return (variantText || bundleText || detail.note) ? (
-                        <div className="mt-2 space-y-1 text-xs text-[var(--sale-fg-subtle)]">
-                          {variantText && <p>{variantText}</p>}
-                          {bundleText && <p>{bundleText}</p>}
-                          {detail.note && <p className="italic">Not: {detail.note}</p>}
-                        </div>
-                      ) : null;
-                    })()}
-                    {eventTime(item) && (
-                      <p className="mt-1 text-xs text-[var(--sale-fg-subtle)]">
-                        {[eventTime(item), item.user_display].filter(Boolean).join(' · ')}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onClose} className={saleBtn.primary}>Kapat</button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+    <>
+      <Head title="İşlem geçmişi" sub={`${history.length} işlem`} back={onClose} />
+      <div className="pb">
+        {!history.length && <p className="soft pad">Bu adisyonda kayıtlı işlem bulunmuyor.</p>}
+        <ol className="log">
+          {history.map((item, index) => {
+            const detail = item.details && typeof item.details === 'object' ? item.details : item;
+            const extras = PRODUCT_ACTIONS.includes(item.action) ? [
+              buildVariantDisplay(detail.variants || detail.selected_variants, variantGroups, variants),
+              bundleDisplay(detail.bundle_data),
+              detail.note && `Not: ${detail.note}`,
+            ] : [];
+            return (
+              <li key={`${item.occurred_at || item.date || ''}-${index}`}>
+                <span>
+                  <b>{labels[item.action] || item.label || item.action || 'İşlem'}</b>
+                  {[eventDetail(item), ...extras, item.user_display].filter(Boolean).map((line, i) => <small key={i}>{line}</small>)}
+                </span>
+                <time className="num">{eventTime(item)}</time>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+    </>
   );
 }

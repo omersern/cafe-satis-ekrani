@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { saleApi } from '../../../lib/saleApi';
 import {
   computeCartTotals,
@@ -8,11 +10,9 @@ import {
   validateDiscountInput,
 } from '../../../lib/additionDiscount';
 import Keypad from '../Keypad';
-import { SaleModalOverlay } from '../ui/SaleModal';
+import { Button, Head, Money, Opt, tl } from '../../ui/ui';
 
-function formatMoney(value) {
-  return parseFloat(value || 0).toFixed(2).replace('.', ',');
-}
+const PRESETS = { percent: [5, 10, 15, 20], amount: [25, 50, 100, 200] };
 
 export default function DiscountModal({
   addition,
@@ -31,6 +31,7 @@ export default function DiscountModal({
   const [maxPercent, setMaxPercent] = useState(100);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  useEscapeClose(loading ? undefined : onClose);
 
   useEffect(() => {
     let active = true;
@@ -64,9 +65,10 @@ export default function DiscountModal({
   }, [value, discountType, subtotal, maxPercent]);
 
   const hasExistingDiscount = Boolean(addition?.discount_type && parseFloat(addition?.discount_amount) > 0);
-  const displayValue = value || '0';
-  const keypadValue = displayValue.replace(',', '.');
-  const canSubmit = !loading && preview.ok && parseFloat(value.replace(',', '.')) > 0;
+  const typed = parseFloat(value.replace(',', '.')) || 0;
+  const change = (next) => { setValue(String(next).replace('.', ',')); setError(''); };
+  const changeType = (type) => { setDiscountType(type); setValue(''); setError(''); };
+  const canSubmit = !loading && preview.ok && typed > 0;
 
   const handleSubmit = useCallback(async () => {
     const normalized = value.replace(',', '.');
@@ -119,135 +121,45 @@ export default function DiscountModal({
     }
   };
 
+  const message = error || (typed > 0 && !preview.ok ? preview.message : '');
+
   return (
-    <SaleModalOverlay onClose={loading ? undefined : onClose} className="be-discount-overlay max-w-none" zIndex="z-[55]">
-      <div className="compact-session-modal be-discount-modal">
-        <div className="compact-modal-head">
-          <div>
-            <h2>İndirim yap</h2>
-            <p>
-              Ara toplam {formatMoney(subtotal)} ₺ · Maks. %{maxPercent}
-            </p>
-          </div>
-          <button type="button" onClick={onClose} disabled={loading} aria-label="Kapat">×</button>
+    <>
+      <Head title="İndirim" sub={`Ara toplam ${tl(subtotal)}, en fazla yüzde ${maxPercent}`} back={onClose} />
+      <div className="pb pay">
+        <div className="due">
+          <b className="due-n num" data-type="" aria-live="polite">{discountType === 'percent' ? `%${value || 0}` : `₺${value || 0}`}</b>
+          <small>{preview.ok && typed > 0 ? `${tl(preview.discountAmount)} indirim, en fazla ${tl(maxDiscountAmount)}` : `En fazla ${tl(maxDiscountAmount)} indirim yapılabilir`}</small>
         </div>
-
-        <div className="compact-modal-body">
-          <div className="compact-metrics be-discount-metrics">
-            <div>
-              <span>Ara toplam</span>
-              <strong>{formatMoney(subtotal)} ₺</strong>
-            </div>
-            <div>
-              <span>Yeni toplam</span>
-              <strong className={preview.ok && parseFloat(value.replace(',', '.')) > 0 ? '' : 'be-discount-muted'}>
-                {formatMoney(preview.total)} ₺
-              </strong>
-            </div>
-          </div>
-
-          {hasExistingDiscount && (
-            <div className="be-discount-current">
-              <span>Mevcut indirim</span>
-              <strong>{formatDiscountLabel(addition)}</strong>
-            </div>
-          )}
-
-          <fieldset className="compact-duration be-discount-type">
-            <legend>İndirim türü</legend>
-            <div>
-              <button
-                type="button"
-                className={discountType === 'percent' ? 'is-active' : ''}
-                aria-pressed={discountType === 'percent'}
-                disabled={loading}
-                onClick={() => { setDiscountType('percent'); setError(''); }}
-              >
-                Yüzde
-              </button>
-              <button
-                type="button"
-                className={discountType === 'amount' ? 'is-active' : ''}
-                aria-pressed={discountType === 'amount'}
-                disabled={loading}
-                onClick={() => { setDiscountType('amount'); setError(''); }}
-              >
-                Tutar
-              </button>
-            </div>
-          </fieldset>
-
-          <div className="be-discount-value" aria-live="polite">
-            <span className="be-discount-value-num">{displayValue.replace('.', ',')}</span>
-            <span className="be-discount-value-unit">{discountType === 'percent' ? '%' : '₺'}</span>
-          </div>
-
-          <p className={`be-discount-preview ${preview.ok ? 'is-valid' : 'is-invalid'}`}>
-            {preview.ok && parseFloat(value.replace(',', '.')) > 0 ? (
-              <>
-                <span>
-                  İndirim:
-                  {' '}
-                  <strong>-{formatMoney(preview.discountAmount)} ₺</strong>
-                </span>
-                <span>
-                  Limit:
-                  {' '}
-                  {formatMoney(maxDiscountAmount)} ₺
-                </span>
-              </>
-            ) : (
-              preview.message || `En fazla ${formatMoney(maxDiscountAmount)} ₺ indirim uygulanabilir.`
-            )}
-          </p>
-
-          {error && (
-            <p className="compact-error" role="alert">{error}</p>
-          )}
-
-          <div className="be-keypad">
-            <Keypad
-              value={keypadValue}
-              onValueChange={(next) => {
-                setValue(String(next).replace('.', ','));
-                setError('');
-              }}
-              integerOnly={discountType === 'percent'}
-              disabled={loading}
-              onEnter={canSubmit ? handleSubmit : undefined}
-              fluid
-            />
-          </div>
+        <SegmentedControl
+          fullWidth
+          label="İndirim türü"
+          value={discountType}
+          onValueChange={changeType}
+          options={[{ value: 'percent', label: 'Yüzde' }, { value: 'amount', label: 'Tutar' }]}
+        />
+        <div className="opts quick">
+          {PRESETS[discountType].filter((amount) => validateDiscountInput(subtotal, discountType, amount, maxPercent).ok).map((amount) => (
+            <Opt key={amount} on={typed === amount} disabled={loading} onClick={() => change(amount)}>{discountType === 'percent' ? `%${amount}` : `₺${amount}`}</Opt>
+          ))}
         </div>
-
-        <div className="compact-modal-footer be-discount-footer">
-          {hasExistingDiscount ? (
-            <button
-              type="button"
-              onClick={handleClear}
-              disabled={loading}
-              className="be-button danger be-discount-clear"
-            >
-              Kaldır
-            </button>
-          ) : (
-            <span className="be-discount-footer-spacer" aria-hidden />
-          )}
-          <div className="be-discount-footer-actions">
-            <button type="button" onClick={onClose} disabled={loading} className="be-button secondary">
-              Vazgeç
-            </button>
-            <button
-              type="button"
-              onClick={handleSubmit}
-              disabled={!canSubmit}
-              className="be-button primary"
-            >
-              {loading ? 'Kaydediliyor…' : 'Uygula'}
-            </button>
-          </div>
-        </div>
+        <Keypad
+          value={(value || '0').replace(',', '.')}
+          onValueChange={change}
+          integerOnly={discountType === 'percent'}
+          disabled={loading}
+          onEnter={canSubmit ? handleSubmit : undefined}
+        />
       </div>
-    </SaleModalOverlay>
+      <footer className="pf">
+        {message && <div className="err" role="alert">{message}</div>}
+        {hasExistingDiscount && <div className="kv"><span>Mevcut indirim</span><span>{formatDiscountLabel(addition)}</span></div>}
+        <div className="sum"><span>Yeni toplam</span><Money v={preview.total} className="big" /></div>
+        <div className="two">
+          {hasExistingDiscount && <Button variant="secondary" size="lg" disabled={loading} onClick={handleClear}>Kaldır</Button>}
+          <Button size="lg" loading={loading} disabled={!canSubmit} onClick={handleSubmit}>İndirimi uygula</Button>
+        </div>
+      </footer>
+    </>
   );
 }

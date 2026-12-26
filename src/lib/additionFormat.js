@@ -66,14 +66,6 @@ export function isLegacyLocalAdditionId(id) {
   return typeof id === 'string' && (/^L\d+$/.test(id) || id.startsWith('local-'));
 }
 
-export function formatAdditionId(id) {
-  if (id == null || id === '') return '';
-  const value = String(id);
-  if (/^L(\d+)$/.test(value)) return value.slice(1);
-  if (value.startsWith('local-')) return value.slice(6, 14);
-  return value;
-}
-
 function formatProductNoteLine(line) {
   const trimmed = String(line).trim();
   const usageMatch = trimmed.match(/^Kullanım:\s*(\d+)\s*dk\.?$/i);

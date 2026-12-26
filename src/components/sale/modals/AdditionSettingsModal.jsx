@@ -1,15 +1,16 @@
 import { useState } from 'react';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { saleApi } from '../../../lib/saleApi';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from '../ui/SaleModal';
+import { Button, Head } from '../../ui/ui';
 
-export default function AdditionSettingsModal({
-  addition, onClose, onUpdated, onError,
-}) {
+export default function AdditionSettingsModal({ addition, onClose, onUpdated, onError }) {
   const [additionName, setAdditionName] = useState(addition?.name || '');
   const [loading, setLoading] = useState(false);
+  useEscapeClose(loading ? undefined : onClose);
 
-  const handleSave = async () => {
-    if (!addition?.id) return;
+  const handleSave = async (event) => {
+    event.preventDefault();
+    if (!addition?.id || loading) return;
     setLoading(true);
     try {
       await saleApi('/app/addition/change/name', {
@@ -26,25 +27,16 @@ export default function AdditionSettingsModal({
   };
 
   return (
-    <SaleModalOverlay onClose={onClose} className="max-w-md">
-      <SaleModalHeader title="Adisyon ayarları" subtitle="Adisyonu isimlendirin" onClose={onClose} />
-      <SaleModalBody>
-        <label className="text-sm font-medium text-slate-400">Adisyon adı (maks. 25 karakter)</label>
-        <input
-          type="text"
-          value={additionName}
-          onChange={(e) => setAdditionName(e.target.value)}
-          maxLength={25}
-          placeholder="Örn: Ahmet Bey'in siparişi"
-          className={`${saleBtn.input} mt-2`}
-        />
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onClose} className={saleBtn.ghost}>İptal</button>
-        <button type="button" onClick={handleSave} disabled={loading} className={saleBtn.primary}>
-          {loading ? 'Kaydediliyor…' : 'Kaydet'}
-        </button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+    <form className="pane-form" onSubmit={handleSave}>
+      <Head title="Adisyona ad ver" sub={`Adisyon ${addition.id}`} back={onClose} />
+      <div className="pb">
+        <label className="fld">
+          Adisyon adı
+          <input autoFocus maxLength={25} value={additionName} placeholder="Ör. köşedeki masa" autoComplete="off" onChange={(event) => setAdditionName(event.target.value)} />
+          <small>En fazla 25 karakter</small>
+        </label>
+      </div>
+      <footer className="pf"><Button size="lg" type="submit" loading={loading}>Kaydet</Button></footer>
+    </form>
   );
 }

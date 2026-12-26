@@ -8,17 +8,16 @@ import {
   MIN_AFK_TIMEOUT_SECONDS,
   MAX_AFK_TIMEOUT_SECONDS,
 } from '../../lib/soundSettings';
-import {
-  SettingsGroup,
-  SettingsMessage,
-  SettingsRow,
-  SettingsToggle,
-  settingsBtnPrimary,
-  settingsSelectClass,
-} from './SettingsLayout';
+import { Switch } from '../ui/ui';
+import { Box, Row } from './parts';
+
+const AFK_MINUTES = Array.from(
+  { length: (MAX_AFK_TIMEOUT_SECONDS - MIN_AFK_TIMEOUT_SECONDS) / 60 + 1 },
+  (_, index) => MIN_AFK_TIMEOUT_SECONDS / 60 + index,
+);
 
 export default function GeneralSettings() {
-  const { staff, can } = useAuth();
+  const { can } = useAuth();
   const canEdit = can(PERMS.MANAGE_SETTINGS);
 
   const [form, setForm] = useState({
@@ -26,8 +25,6 @@ export default function GeneralSettings() {
     login_request_sound: 'true',
   });
   const [afkSeconds, setAfkSeconds] = useState(null);
-  const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const refresh = useCallback(async () => {
@@ -57,101 +54,52 @@ export default function GeneralSettings() {
     loadSoundSettings().then((settings) => setAfkSeconds(settings.afkTimeoutSeconds));
   }, []);
 
-  async function handleSave() {
-    if (!canEdit) {
-      setError('Ayar kaydetme yetkiniz yok.');
-      return;
-    }
-    setSaving(true);
-    setMessage('');
+  /** Anahtar değişince hemen kaydedilir; kaydedilemezse geri döner. */
+  const change = async (key, on) => {
+    const before = form;
+    const next = { ...form, [key]: on ? 'true' : 'false' };
+    setForm(next);
     setError('');
     try {
-      const res = await saveSettings(form);
-      if (!res?.status) throw new Error(res?.message || 'Kaydedilemedi');
-      setMessage('Ayarlar kaydedildi.');
-      await refresh();
+      const res = await saveSettings(next);
+      if (!res?.status) throw new Error(res?.message || 'Ayar kaydedilemedi.');
     } catch (err) {
-      setError(err.message || 'Kaydedilemedi');
-    } finally {
-      setSaving(false);
+      setForm(before);
+      setError(err.message || 'Ayar kaydedilemedi.');
     }
-  }
+  };
+  const toggle = (key, label) => (
+    <Switch label={label} on={String(form[key]) !== 'false'} disabled={!canEdit} onChange={(on) => change(key, on)} />
+  );
 
   return (
-    <div className="space-y-6">
-      {error && <SettingsMessage tone="error">{error}</SettingsMessage>}
-      {message && <SettingsMessage tone="success">{message}</SettingsMessage>}
-
-      <SettingsGroup title="PC Seçenekleri" description="">
-        <SettingsRow
-          label="Masa seçince satış ekranını aç"
-          border={false}
-          description="Kapalıyken masa seçilir ama Masalar ekranında kalınır."
-        >
-          <SettingsToggle
-            checked={String(form.auto_open_sale_on_table_select) !== 'false'}
-            disabled={!canEdit}
-            ariaLabel="Masa seçince satış ekranını aç"
-            onChange={(v) =>
-              setForm((f) => ({ ...f, auto_open_sale_on_table_select: v ? 'true' : 'false' }))
-            }
-          />
-        </SettingsRow>
-        <SettingsRow
-          label="Giriş talebi sesi"
-          description="Client'tan giriş talebi gelince ses çal"
-        >
-          <SettingsToggle
-            checked={String(form.login_request_sound) !== 'false'}
-            disabled={!canEdit}
-            ariaLabel="Giriş talebi sesi"
-            onChange={(v) =>
-              setForm((f) => ({ ...f, login_request_sound: v ? 'true' : 'false' }))
-            }
-          />
-        </SettingsRow>
-        {canEdit && (
-          <div className="flex justify-end border-t border-[var(--settings-border)] px-5 py-3">
-            <button
-              type="button"
-              className={settingsBtnPrimary}
-              disabled={saving}
-              onClick={handleSave}
-            >
-              {saving ? 'Kaydediliyor…' : 'Kaydet'}
-            </button>
-          </div>
-        )}
-      </SettingsGroup>
-
-      <SettingsGroup title="Cihaz seçenekleri" description="Bu seçenekler yalnızca bu cihaza özeldir.">
-        <SettingsRow
-          label="AFK süresi"
-          description="Ekranda hiçbir işlem yapılmadığında giriş ekranına dönülmesi için beklenecek süre."
-          border={false}
-        >
+    <>
+      {error && <p className="err" role="alert">{error}</p>}
+      <Box title="Satış">
+        <Row label="Masa seçince satış ekranını aç" hint="Kapalıyken masa seçilir ama Masalar ekranında kalınır.">
+          {toggle('auto_open_sale_on_table_select', 'Masa seçince satış ekranını aç')}
+        </Row>
+        <Row label="Giriş isteği sesi" hint="Bilgisayardan giriş isteği gelince ses çalar.">
+          {toggle('login_request_sound', 'Giriş isteği sesi')}
+        </Row>
+      </Box>
+      <Box title="Yalnızca bu cihaz">
+        <Row label="Otomatik çıkış süresi" hint="Bu süre boyunca işlem yapılmazsa giriş ekranına dönülür.">
           <select
-            className={settingsSelectClass}
-            aria-label="AFK süresi"
+            aria-label="Otomatik çıkış süresi"
             disabled={!canEdit || afkSeconds == null}
             value={afkSeconds == null ? '' : Math.ceil(afkSeconds / 60)}
-            onChange={async (e) => {
-              const seconds = Number(e.target.value) * 60;
-              await saveSoundSettings({ afkTimeoutSeconds: seconds });
+            onChange={async (event) => {
+              const seconds = Number(event.target.value) * 60;
               setAfkSeconds(seconds);
+              await saveSoundSettings({ afkTimeoutSeconds: seconds });
             }}
           >
-            {afkSeconds == null && <option value="">Yükleniyor…</option>}
-            {Array.from(
-              { length: (MAX_AFK_TIMEOUT_SECONDS - MIN_AFK_TIMEOUT_SECONDS) / 60 + 1 },
-              (_, index) => MIN_AFK_TIMEOUT_SECONDS / 60 + index
-            ).map((minutes) => (
-              <option key={minutes} value={minutes}>{minutes} dakika</option>
-            ))}
+            {afkSeconds == null && <option value="">Yükleniyor</option>}
+            {AFK_MINUTES.map((minutes) => <option key={minutes} value={minutes}>{minutes} dakika</option>)}
           </select>
-        </SettingsRow>
-      </SettingsGroup>
-
-    </div>
+        </Row>
+      </Box>
+    </>
   );
 }

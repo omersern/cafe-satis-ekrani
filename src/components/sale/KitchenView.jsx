@@ -1,20 +1,17 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { Check, Clock, MoreHorizontal, X } from 'lucide-react';
 import { saleApi } from '../../lib/saleApi';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from './ui/SaleModal';
+import { Button, Chips, Drop, Loading, ic, mob, mt } from '../ui/ui';
 
-const STATUS_LABELS = {
-  pending: 'YENİ SİPARİŞ',
-  preparing: 'HAZIRLANIYOR',
-  ready: 'HAZIRLANDI',
-  served: 'TESLİM EDİLDİ',
-};
-
-const STATUS_COLORS = {
-  pending: { bg: 'bg-orange-500/10', border: 'border-orange-500/30', badge: 'bg-orange-500', btn: 'bg-orange-500 hover:bg-orange-600' },
-  preparing: { bg: 'bg-blue-500/10', border: 'border-blue-500/30', badge: 'bg-blue-500', btn: 'bg-blue-500 hover:bg-blue-600' },
-  ready: { bg: 'bg-green-500/10', border: 'border-green-500/30', badge: 'bg-green-500', btn: 'bg-green-500 hover:bg-green-600' },
-  served: { bg: 'bg-slate-500/10', border: 'border-slate-500/30', badge: 'bg-slate-500', btn: 'bg-slate-500 hover:bg-slate-600' },
-};
+// [durum, sütun başlığı, buraya geçiren düğme]
+const COLUMNS = [
+  ['pending', 'Yeni sipariş'],
+  ['preparing', 'Hazırlanıyor', 'Hazırlamaya başla'],
+  ['ready', 'Hazır', 'Hazır'],
+  ['served', 'Teslim edildi', 'Teslim edildi'],
+];
+const ACTIONS = Object.fromEntries(COLUMNS.map(([status, , action]) => [status, action]));
 
 const VALID_TRANSITIONS = {
   pending: ['preparing', 'ready', 'served'],
@@ -22,12 +19,22 @@ const VALID_TRANSITIONS = {
   ready: ['served'],
   served: [],
 };
+const CANCELLABLE = ['pending', 'preparing'];
+const LATE_MINUTES = 15;
 
 export default function KitchenView({ onStatusChange, onError, onConfirm }) {
   const [kitchenOrders, setKitchenOrders] = useState([]);
-  const [activeTab, setActiveTab] = useState('pending');
+  const [column, setColumn] = useState('pending');
   const [isLoading, setIsLoading] = useState(true);
-  const [statusModal, setStatusModal] = useState(null);
+  const [busyKey, setBusyKey] = useState(null);
+  const [now, setNow] = useState(Date.now);
+  const boardRef = useRef(null);
+  const scrollTimer = useRef(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   const loadKitchenOrders = useCallback(async (initial = false) => {
     try {
@@ -57,7 +64,6 @@ export default function KitchenView({ onStatusChange, onError, onConfirm }) {
         });
       }
       await loadKitchenOrders(false);
-      setStatusModal(null);
       onStatusChange?.();
     } catch (error) {
       onError?.(error.message);
@@ -66,171 +72,111 @@ export default function KitchenView({ onStatusChange, onError, onConfirm }) {
 
   const handleCancelOrder = (orderIds) => {
     onConfirm?.({
-      title: 'Siparişi iptal et',
-      message: 'Bu siparişi iptal etmek istediğinize emin misiniz?',
+      title: 'Sipariş iptal edilsin mi?',
+      message: 'Sipariş mutfak listesinden kaldırılır.',
+      confirmLabel: 'Siparişi iptal et',
       onConfirm: () => handleBulkStatusChange(orderIds, 'cancelled'),
     });
   };
 
-  const filteredOrders = useMemo(
-    () => kitchenOrders.filter((order) => order.status === activeTab),
-    [kitchenOrders, activeTab],
-  );
+  const change = async (key, ids, status) => {
+    if (busyKey) return;
+    setBusyKey(key);
+    await handleBulkStatusChange(ids, status);
+    setBusyKey(null);
+  };
 
-  const getCountByStatus = (status) => kitchenOrders.filter((o) => o.status === status).length;
+  const countOf = (status) => kitchenOrders.filter((order) => order.status === status).length;
+
+  // Telefonda sütunlar yan yana kayar, üstteki seçim onu izler
+  const showColumn = (status) => {
+    setColumn(status);
+    const board = boardRef.current;
+    board.scrollTo({ left: COLUMNS.findIndex(([key]) => key === status) * board.clientWidth, behavior: 'smooth' });
+  };
+  const handleScroll = (event) => {
+    const board = event.currentTarget;
+    clearTimeout(scrollTimer.current);
+    scrollTimer.current = setTimeout(() => {
+      const next = COLUMNS[Math.round(board.scrollLeft / board.clientWidth)];
+      if (mob() && next) setColumn(next[0]);
+    }, 90);
+  };
+
+  if (isLoading) return <Loading>Siparişler yükleniyor</Loading>;
 
   return (
-    <div className="px-6 py-8 sm:px-10">
-      {statusModal && (
-        <SaleModalOverlay onClose={() => setStatusModal(null)} className="max-w-sm" zIndex="z-[55]">
-          <SaleModalHeader
-            title="Durum güncelle"
-            subtitle={statusModal.orderName}
-            onClose={() => setStatusModal(null)}
-          />
-          <SaleModalBody className="space-y-3">
-            <div className="flex items-center justify-center gap-2 text-sm text-slate-400">
-              <span>Mevcut:</span>
-              <span className={`rounded-full px-3 py-1 text-sm font-semibold text-white ${STATUS_COLORS[statusModal.currentStatus]?.badge}`}>
-                {STATUS_LABELS[statusModal.currentStatus]}
-              </span>
-            </div>
-            {(VALID_TRANSITIONS[statusModal.currentStatus] || []).map((status) => (
-              <button
-                key={status}
-                type="button"
-                onClick={() => handleBulkStatusChange(statusModal.orderIds, status)}
-                className={`w-full rounded-lg px-4 py-4 text-sm font-semibold text-white transition-colors ${STATUS_COLORS[status]?.btn}`}
-              >
-                {STATUS_LABELS[status]}
-              </button>
-            ))}
-          </SaleModalBody>
-          <SaleModalFooter>
-            <button type="button" onClick={() => setStatusModal(null)} className={saleBtn.ghost}>Vazgeç</button>
-          </SaleModalFooter>
-        </SaleModalOverlay>
-      )}
-
-      <div className="mb-8">
-        <h2 className="text-2xl font-semibold tracking-tight text-white">Mutfak Siparişleri</h2>
-        <p className="mt-1 text-sm text-slate-500">Sipariş durumlarını yönetin</p>
+    <>
+      <div className="kt">
+        <Chips label="Sipariş durumu" value={column} onChange={showColumn} items={COLUMNS.map(([key, label]) => [key, <>{label} <em className="num">{countOf(key)}</em></>])} />
       </div>
-
-      <div className="mb-6 flex gap-2 overflow-x-auto pb-2">
-        {Object.entries(STATUS_LABELS).map(([key, label]) => {
-          const count = getCountByStatus(key);
+      <div className="board" ref={boardRef} onScroll={handleScroll}>
+        {COLUMNS.map(([status, label]) => {
+          const orders = kitchenOrders.filter((order) => order.status === status)
+            .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
           return (
-            <button
-              key={key}
-              type="button"
-              onClick={() => setActiveTab(key)}
-              className={`relative ${saleBtn.pill(activeTab === key)}`}
-            >
-              {label}
-              {' '}
-              (
-              {count}
-              )
-              {key === 'pending' && count > 0 && activeTab !== key && (
-                <span className="absolute -right-0.5 -top-0.5 h-2 w-2 rounded-full bg-orange-500" />
-              )}
-            </button>
+            <section key={status} className="col" aria-label={label}>
+              <header><h2>{label}</h2><span className="num">{orders.length}</span></header>
+              <div className="col-b">
+                <AnimatePresence initial={false} mode="popLayout">
+                  {orders.map((order) => {
+                    const items = order.items || [];
+                    const ids = items.map((item) => item.id);
+                    const key = `${order.id}-${ids[0]}`;
+                    const minutes = Math.floor((now - new Date(order.created_at)) / 60000);
+                    const [next, ...others] = VALID_TRANSITIONS[status];
+                    const menu = [
+                      ...others.map((target) => [ACTIONS[target], Check, () => change(key, ids, target)]),
+                      ...(CANCELLABLE.includes(status) ? [null, ['Siparişi iptal et', X, () => handleCancelOrder(ids), { red: true }]] : []),
+                    ];
+                    return (
+                      <motion.article
+                        key={key}
+                        layout="position"
+                        className="tick"
+                        data-late={(status !== 'served' && minutes >= LATE_MINUTES) || undefined}
+                        initial={{ opacity: 0, y: 8 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, transition: { duration: mt.duration.exit } }}
+                        transition={mt.spring.smooth}
+                      >
+                        <header>
+                          <b>{order.order_method === 'quick' ? 'Hızlı satış' : order.table_name}</b>
+                          <small>{order.id}</small>
+                          <i className="grow" />
+                          <span className="num" title={new Date(order.created_at).toLocaleString('tr-TR')}>
+                            <Clock size={15} strokeWidth={1.75} aria-hidden />
+                            {minutes < 1 ? 'Şimdi' : minutes < 60 ? `${minutes} dk` : new Date(order.created_at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        </header>
+                        <ul>
+                          {items.map((item) => (
+                            <li key={item.id}>
+                              <b className="num">{item.quantity}</b>
+                              <span>
+                                {item.product_name}
+                                {item.variations?.length > 0 && <small>{item.variations.join(', ')}</small>}
+                                {item.note && <em>{item.note}</em>}
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                        {next && (
+                          <footer>
+                            {menu.length > 0 && <Drop align="start" trigger={<Button variant="ghost" iconOnly aria-label="Diğer işlemler"><MoreHorizontal {...ic} /></Button>} items={menu} />}
+                            <Button variant={status === 'pending' ? 'primary' : 'secondary'} loading={busyKey === key} onClick={() => change(key, ids, next)}>{ACTIONS[next]}</Button>
+                          </footer>
+                        )}
+                      </motion.article>
+                    );
+                  })}
+                </AnimatePresence>
+                {!orders.length && <p className="soft none">{status === 'served' ? 'Son 1 saatte teslim edilen yok' : 'Sipariş yok'}</p>}
+              </div>
+            </section>
           );
         })}
       </div>
-
-      {isLoading ? (
-        <div className="flex h-64 items-center justify-center">
-          <div className="h-10 w-10 animate-spin rounded-full border-2 border-white/10 border-t-blue-500" />
-        </div>
-      ) : filteredOrders.length === 0 ? (
-        <div className="metro-card py-16 text-center">
-          <p className="text-slate-500">
-            {activeTab === 'served' ? 'Son 1 saatte teslim edilen sipariş yok' : 'Sipariş bulunmuyor'}
-          </p>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {filteredOrders.map((order, idx) => {
-            const itemIds = order.items?.map((item) => item.id) || [];
-            const colors = STATUS_COLORS[activeTab];
-            return (
-              <div
-                key={`${order.id}-${order.created_at}-${idx}`}
-                className={`flex h-96 flex-col rounded-xl border-2 p-4 shadow-lg transition-all duration-200 ${STATUS_COLORS[activeTab]?.bg} ${STATUS_COLORS[activeTab]?.border}`}
-              >
-                <div className="mb-3 flex items-start justify-between">
-                  <div>
-                    <h3 className="text-lg font-bold text-white">
-                      {order.order_method === 'quick' ? 'Hızlı Satış' : order.table_name}
-                    </h3>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      #
-                      {order.id}
-                    </p>
-                  </div>
-                  <span className={`rounded-full px-3 py-1 text-xs font-bold text-white ${colors.badge} ${activeTab === 'pending' ? 'animate-pulse' : ''}`}>
-                    {STATUS_LABELS[activeTab]}
-                  </span>
-                </div>
-
-                <p className="mb-3 text-xs text-slate-500">
-                  {new Date(order.created_at).toLocaleString('tr-TR', {
-                    hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit',
-                  })}
-                </p>
-
-                <div className="mb-4 flex-1 space-y-3 overflow-y-auto rounded-lg bg-slate-900/50 p-3">
-                  {order.items?.map((item, itemIdx) => (
-                    <div key={item.id || itemIdx} className={itemIdx > 0 ? 'border-t border-white/[0.06] pt-3' : ''}>
-                      <div className="flex items-start gap-2">
-                        <span className="font-bold text-white">{item.quantity}x</span>
-                        <span className="font-medium text-slate-200">{item.product_name}</span>
-                      </div>
-                      {item.variations?.length > 0 && (
-                        <div className="ml-6 mt-1 text-xs text-slate-500">
-                          {item.variations.map((v, vidx) => <div key={vidx}>• {v}</div>)}
-                        </div>
-                      )}
-                      {item.note && (
-                        <div className="ml-6 mt-2 rounded-lg bg-amber-500/10 px-2 py-1 text-xs italic text-amber-300">
-                          {item.note}
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-
-                <div className="mt-auto flex gap-2 pt-2">
-                  {(activeTab === 'pending' || activeTab === 'preparing') && (
-                    <button
-                      type="button"
-                      onClick={() => handleCancelOrder(itemIds)}
-                      className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm font-bold text-red-400 transition-all duration-200 hover:bg-red-500/20 active:scale-95"
-                    >
-                      İptal
-                    </button>
-                  )}
-                  {activeTab !== 'served' && (
-                    <button
-                      type="button"
-                      onClick={() => setStatusModal({
-                        orderIds: itemIds,
-                        currentStatus: activeTab,
-                        orderName: order.table_name || 'Hızlı Satış',
-                      })}
-                      className="flex-1 rounded-xl bg-slate-700 px-4 py-3 text-sm font-bold text-white shadow-md transition-all duration-200 hover:bg-slate-600 active:scale-95"
-                    >
-                      Durum Güncelle
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
+    </>
   );
 }

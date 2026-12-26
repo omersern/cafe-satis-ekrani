@@ -1,22 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { saleApi } from '../../lib/saleApi';
-import { cloudFetch } from '../../lib/cloudClient';
-import { openCashDrawer } from '../../lib/api';
-import { recomputePaidFromPayments } from '../../lib/splitBill';
-import { loadSplitBillPlan, removeSplitBillPlan, saveSplitBillPlan } from '../../lib/splitBillStore';
-import ActorBadge from './ActorBadge';
-import ComplimentaryModal from './modals/ComplimentaryModal';
-import SplitBillModal from './modals/SplitBillModal';
-import Keypad from './Keypad';
-import PaymentProductItem from './PaymentProductItem';
-import SplitBillSticky from './SplitBillSticky';
-import { SaleSpinner } from './SaleOverlayLoader';
-import { saleBtn } from './ui/SaleModal';
-import SaleToast from './ui/SaleToast';
+import { createPortal } from 'react-dom';
+import { motion } from 'motion/react';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import useEscapeClose from '../../hooks/useEscapeClose';
+import { openCashDrawer } from '../../lib/api';
+import { cloudFetch } from '../../lib/cloudClient';
+import { saleApi } from '../../lib/saleApi';
+import { recomputePaidFromPayments, splitRemaining } from '../../lib/splitBill';
+import { loadSplitBillPlan, removeSplitBillPlan, saveSplitBillPlan } from '../../lib/splitBillStore';
+import { Button, Head, Loading, Money, Opt, Step, ic, keyBelongsToTarget, low, mt, num, tl } from '../ui/ui';
+import Keypad from './Keypad';
+import PaidList, { methodIcon } from './PaidList';
 
-const isCurrentAccountMethod = (m) => ['name', 'friendly_name']
-  .some((key) => String(m?.[key] || '').trim().toLocaleLowerCase('tr-TR') === 'cari');
+const nameOf = (method) => method?.friendly_name || method?.name || '';
+const isMethod = (method, name) => ['name', 'friendly_name'].some((key) => low(method?.[key]).trim() === name);
+const isCurrentAccountMethod = (method) => isMethod(method, 'cari');
+const isGiftMethod = (method) => Number(method?.id) === 4 || low(nameOf(method)).includes('ikram');
+const round = (value) => Math.round(value * 100) / 100;
 
 async function additionHasCustomer(additionId) {
   const { data } = await cloudFetch('/app/addition/customer/list', {
@@ -30,563 +31,417 @@ async function additionHasCustomer(additionId) {
   return data.data.length > 0;
 }
 
+async function readComplimentaryTypes() {
+  const raw = await window.env.getKey('complimentaryTypes');
+  if (typeof raw !== 'string') return Array.isArray(raw) ? raw : [];
+  try { return JSON.parse(raw); } catch { return []; }
+}
+
+/** 1234.5 yazılırken "1.234,5" görünür. */
+function typedText(value) {
+  const [whole, cents] = String(value).split('.');
+  return `₺${Number(whole || 0).toLocaleString('tr-TR')}${cents == null ? '' : `,${cents}`}`;
+}
+
 export default function PaymentModal({
   additionId,
+  title,
   cartTotals,
+  history = [],
+  products = [],
+  initialMethodId = null,
   onClose,
+  onCustomer,
   paymentMethods,
   onPaymentSuccess,
   onError,
-  onSuccess,
+  onNotice,
   onConfirm,
   onBusyChange,
   // Cihazda ödeme alma kapalıyken: yalnızca Cari'ye yazılabilir.
   currentAccountOnly = false,
 }) {
-  const lockedMethodId = currentAccountOnly ? (paymentMethods.find(isCurrentAccountMethod)?.id ?? '') : '';
-  const [keypadValue, setKeypadValue] = useState('0');
-  const [selectedMethod, setSelectedMethod] = useState(lockedMethodId);
-  const [selectedProducts, setSelectedProducts] = useState([]);
-  const [paymentProducts, setPaymentProducts] = useState([]);
-  const [additionPayments, setAdditionPayments] = useState([]);
-  const [isLoadingPaymentData, setIsLoadingPaymentData] = useState(true);
-  const [isRefreshing, setIsRefreshing] = useState(false);
-  const [isPaying, setIsPaying] = useState(false);
-  const [showComplimentaryModal, setShowComplimentaryModal] = useState(false);
-  const [showSplitModal, setShowSplitModal] = useState(false);
+  const visibleMethods = currentAccountOnly ? paymentMethods.filter(isCurrentAccountMethod) : paymentMethods;
+  const defaultMethodId = (visibleMethods.find((method) => isMethod(method, 'nakit')) || visibleMethods[0])?.id ?? null;
+  const { remaining } = cartTotals;
+
+  const [mode, setMode] = useState('typed'); // typed | items | split
+  const [methodId, setMethodId] = useState(initialMethodId ?? defaultMethodId);
+  const [typed, setTyped] = useState(null); // null: kalan tutar ya da kesri
+  const [fraction, setFraction] = useState(1);
+  const [picked, setPicked] = useState({}); // satır -> adet
+  const [shareIndex, setShareIndex] = useState(null);
   const [splitPlan, setSplitPlan] = useState(null);
-  const [activeShareIndex, setActiveShareIndex] = useState(null);
-  const [paymentError, setPaymentError] = useState('');
-  const splitLoadedForRef = useRef(null);
-  const modalRef = useRef(null);
-  useEscapeClose(onClose, !isPaying && !isRefreshing);
+  const [payable, setPayable] = useState([]);
+  const [payments, setPayments] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [isPaying, setIsPaying] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [giftTypes, setGiftTypes] = useState([]);
+  const [giftType, setGiftType] = useState(null);
+  const [giftNote, setGiftNote] = useState('');
+  const busy = isPaying || isRefreshing;
+  useEscapeClose(onClose, !busy);
 
-  const showPaymentError = useCallback((message) => {
-    setPaymentError(message || 'Bir hata oluştu');
-  }, []);
+  const method = visibleMethods.find((item) => Number(item.id) === Number(methodId)) || null;
+  const isGift = isGiftMethod(method);
+  const pickedList = payable.filter((item) => picked[item.id] > 0).map((item) => ({ id: item.id, amount: Math.min(picked[item.id], item.amount) }));
+  const pickedTotal = round(pickedList.reduce((sum, item) => sum + parseFloat(payable.find((row) => row.id === item.id).product_price) * item.amount, 0));
+  const openShares = splitPlan ? splitPlan.shares.map((share, index) => [share, index]).filter(([, index]) => !splitPlan.paid[index]) : [];
+  const paidShareCount = splitPlan ? splitPlan.shares.length - openShares.length : 0;
+  const activeShare = openShares.find(([, index]) => index === shareIndex) || openShares[0] || null;
+  const amount = round({
+    items: pickedTotal,
+    split: Math.min(activeShare?.[0] ?? 0, remaining),
+    typed: typed === null ? remaining / (fraction || 1) : num(typed),
+  }[mode]);
 
-  const clearPaymentError = useCallback(() => setPaymentError(''), []);
-
-  const refreshPaymentData = useCallback(async (refreshing = false) => {
-    if (!additionId) return [];
-
-    if (refreshing) setIsRefreshing(true);
-    else setIsLoadingPaymentData(true);
-
+  const refreshPaymentData = useCallback(async () => {
     try {
+      const body = JSON.stringify({ addition_id: additionId });
       const [productsResponse, paymentsResponse] = await Promise.all([
-        saleApi('/app/addition/payments/products/get', {
-          method: 'POST',
-          body: JSON.stringify({ addition_id: additionId }),
-          skipLoading: true,
-        }),
-        saleApi('/app/addition/payments/get', {
-          method: 'POST',
-          body: JSON.stringify({ addition_id: additionId }),
-          skipLoading: true,
-        }),
+        saleApi('/app/addition/payments/products/get', { method: 'POST', body, skipLoading: true }),
+        saleApi('/app/addition/payments/get', { method: 'POST', body, skipLoading: true }),
       ]);
-      setPaymentProducts(productsResponse.data?.filtered?.filter((item) => item.amount > 0) || []);
-      setAdditionPayments(paymentsResponse.data || []);
+      setPayable(productsResponse.data?.filtered?.filter((item) => item.amount > 0) || []);
+      setPayments(paymentsResponse.data || []);
       return paymentsResponse.data || [];
-    } catch (error) {
-      setPaymentProducts([]);
-      setAdditionPayments([]);
-      showPaymentError(error.message);
-      return [];
+    } catch (err) {
+      setError(err.message || 'Ödeme bilgileri alınamadı.');
+      return null;
     } finally {
-      setIsLoadingPaymentData(false);
-      setIsRefreshing(false);
+      setLoading(false);
     }
-  }, [additionId, showPaymentError]);
-
-  useEffect(() => {
-    onBusyChange?.(isPaying || isRefreshing);
-  }, [isPaying, isRefreshing, onBusyChange]);
-
-  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
-
-  useEffect(() => {
-    refreshPaymentData(false);
-  }, [additionId, refreshPaymentData]);
-
-  useEffect(() => {
-    splitLoadedForRef.current = null;
-    setSplitPlan(null);
-    setActiveShareIndex(null);
   }, [additionId]);
 
+  // Açılış: ödemeler, ürünler ve yarım kalmış hesap bölme planı
   useEffect(() => {
-    if (!additionId || isLoadingPaymentData) return undefined;
-
-    if (splitLoadedForRef.current === additionId) return undefined;
-    splitLoadedForRef.current = additionId;
-
     let active = true;
     (async () => {
-      const stored = await loadSplitBillPlan(additionId);
-      if (!active || !stored) return;
-      setSplitPlan({
-        ...stored,
-        paid: recomputePaidFromPayments(
-          stored.shares,
-          additionPayments,
-          stored.baselinePaymentCount ?? 0,
-        ),
-      });
+      const [list, stored] = await Promise.all([refreshPaymentData(), loadSplitBillPlan(additionId)]);
+      if (!active || !stored || !list) return;
+      const paid = recomputePaidFromPayments(stored.shares, list, stored.baselinePaymentCount ?? 0);
+      if (!paid.includes(true)) return;
+      setSplitPlan({ ...stored, paid });
+      setMode('split');
     })();
-
+    readComplimentaryTypes().then((types) => {
+      if (!active) return;
+      setGiftTypes(types);
+      setGiftType(types[0]?.id ?? null);
+    }).catch(() => {});
     return () => { active = false; };
-  }, [additionId, isLoadingPaymentData, additionPayments]);
+  }, [additionId, refreshPaymentData]);
 
+  useEffect(() => { onBusyChange?.(busy); }, [busy, onBusyChange]);
+  useEffect(() => () => onBusyChange?.(false), [onBusyChange]);
+  useEffect(() => { if (splitPlan) saveSplitBillPlan(additionId, splitPlan); }, [additionId, splitPlan]);
+
+  // Kalan tutar değiştiyse (ürün eklendi, başka ödeme alındı) ödenmemiş paylar yeniden bölünür.
+  const openTotal = round(openShares.reduce((sum, [share]) => sum + share, 0));
   useEffect(() => {
-    if (!additionId || !splitPlan) return undefined;
-    saveSplitBillPlan(additionId, splitPlan);
-    return undefined;
-  }, [additionId, splitPlan]);
+    if (busy || loading || !splitPlan || remaining <= 0 || Math.abs(openTotal - remaining) < 0.011) return;
+    setSplitPlan((plan) => splitRemaining(plan, remaining, Math.max(1, openShares.length), payments.length));
+  }, [busy, loading, splitPlan, remaining, openTotal, openShares.length, payments.length]);
 
-  const dismissSplitPlan = useCallback(async () => {
+  const dropSplitPlan = () => {
     setSplitPlan(null);
-    setActiveShareIndex(null);
-    if (additionId) await removeSplitBillPlan(additionId);
-  }, [additionId]);
-
-  const resetPaymentForm = useCallback(() => {
-    setSelectedProducts([]);
-    setSelectedMethod(lockedMethodId);
-    setKeypadValue('0');
-  }, [lockedMethodId]);
-
-  const handleProductSelect = (productId, isChecked, amount = 1) => {
-    setSelectedProducts((prev) => {
-      if (isChecked) return [...prev.filter((p) => p.id !== productId), { id: productId, amount }];
-      return prev.filter((p) => p.id !== productId);
-    });
+    setShareIndex(null);
+    removeSplitBillPlan(additionId);
   };
 
-  const handleProductQuantityChange = useCallback((productId, newAmount) => {
-    setSelectedProducts((prev) => prev.map((p) => (p.id === productId ? { ...p, amount: newAmount } : p)));
-  }, []);
-
-  const selectedTotal = useMemo(() => selectedProducts.reduce((total, selProd) => {
-    const product = paymentProducts.find((p) => p.id === selProd.id);
-    return product ? total + (parseFloat(product.product_price) * selProd.amount) : total;
-  }, 0), [selectedProducts, paymentProducts]);
-
-  useEffect(() => {
-    setKeypadValue(selectedTotal > 0 ? selectedTotal.toFixed(2) : '0');
-  }, [selectedTotal]);
-
-  const complimentaryPaymentMethod = paymentMethods.find(
-    (m) => m.friendly_name?.includes('İkram') || m.name?.includes('İkram'),
-  );
-
-  const visibleMethods = currentAccountOnly
-    ? paymentMethods.filter(isCurrentAccountMethod)
-    : paymentMethods.filter((m) => m.id !== 4 || selectedProducts.length > 0);
-
-  useEffect(() => {
-    modalRef.current?.focus();
-  }, []);
-
-  // Rakam/nokta/backspace Keypad içinde; Space yalnızca kalan tutarı doldurur.
-  useEffect(() => {
-    const handleSpaceRemaining = (event) => {
-      if (event.code !== 'Space') return;
-      if (selectedProducts.length > 0 || isLoadingPaymentData || isRefreshing || isPaying
-        || showComplimentaryModal || showSplitModal) return;
-
-      const target = event.target;
-      const tag = target?.tagName?.toLowerCase();
-      if (target?.isContentEditable || ['input', 'textarea', 'select', 'button'].includes(tag)) return;
-
-      event.preventDefault();
-      if (cartTotals?.remaining > 0) setKeypadValue(String(cartTotals.remaining));
-    };
-    document.addEventListener('keydown', handleSpaceRemaining);
-    return () => document.removeEventListener('keydown', handleSpaceRemaining);
-  }, [cartTotals?.remaining, isLoadingPaymentData, isPaying, isRefreshing, selectedProducts.length, showComplimentaryModal, showSplitModal]);
-
-  const markShareAfterPayment = useCallback((amount) => {
-    setSplitPlan((prev) => {
-      if (!prev) return null;
-      const newPaid = [...prev.paid];
-      const idx = activeShareIndex ?? newPaid.findIndex(
-        (isPaid, i) => !isPaid && Math.abs(amount - prev.shares[i]) < 0.011,
-      );
-      if (idx >= 0 && !newPaid[idx] && Math.abs(amount - prev.shares[idx]) < 0.011) {
-        newPaid[idx] = true;
-      }
-      return { ...prev, paid: newPaid };
-    });
-    setActiveShareIndex(null);
-  }, [activeShareIndex]);
-
-  const processPaymentResponse = useCallback(async (response, paidAmount) => {
-    if (selectedMethod == 2) {
-      openCashDrawer().catch(console.error);
-    }
-    if (response.print_warning) onError?.(response.print_warning);
-    if (response.close === 1) {
-      await onPaymentSuccess(true);
-      return;
-    }
-    markShareAfterPayment(paidAmount);
-    resetPaymentForm();
-    await refreshPaymentData(true);
-    await onPaymentSuccess(false);
-  }, [selectedMethod, onError, onPaymentSuccess, resetPaymentForm, refreshPaymentData, markShareAfterPayment]);
-
-  const handlePay = async () => {
-    const amount = parseFloat(keypadValue);
-    if (currentAccountOnly && !lockedMethodId) {
-      showPaymentError('Bu cihazda ödeme alma kapalı ve Cari ödeme yöntemi tanımlı değil.');
-      return;
-    }
-    if (!selectedMethod || amount <= 0) {
-      showPaymentError('Lütfen bir ödeme yöntemi seçin ve geçerli bir tutar girin.');
-      return;
-    }
-
-    if (complimentaryPaymentMethod && selectedMethod == complimentaryPaymentMethod.id) {
-      if (selectedProducts.length > 0) {
-        setShowComplimentaryModal(true);
-        return;
-      }
-      showPaymentError('Tutar bazlı ikram ödemesi alamazsınız, ürün seçerek ilerleyin.');
-      return;
-    }
-
-    setIsPaying(true);
-    clearPaymentError();
-    try {
-      const method = paymentMethods.find((m) => Number(m.id) === Number(selectedMethod));
-      if (isCurrentAccountMethod(method) && !await additionHasCustomer(additionId)) {
-        showPaymentError('Cari ödeme için önce "Müşteri Seç" ile adisyona müşteri ekleyin.');
-        return;
-      }
-      let response;
-      let paidAmount = amount;
-      if (selectedProducts.length > 0) {
-        paidAmount = selectedTotal;
-        response = await saleApi('/app/addition/payments/products/pay', {
-          method: 'POST',
-          body: JSON.stringify({ addition_id: additionId, payment_type: selectedMethod, selected_products: selectedProducts }),
-          skipLoading: true,
-        });
-      } else {
-        response = await saleApi('/app/addition/payments/add', {
-          method: 'POST',
-          body: JSON.stringify({ addition_id: additionId, payment_type: selectedMethod, amount }),
-          skipLoading: true,
-        });
-      }
-      await processPaymentResponse(response, paidAmount);
-    } catch (error) {
-      showPaymentError(error.message);
-    } finally {
-      setIsPaying(false);
-    }
+  const changeMode = (next) => {
+    setError('');
+    if (next === 'split' && !splitPlan) setSplitPlan(splitRemaining(null, remaining, 2, payments.length));
+    if (next !== 'split' && splitPlan && !paidShareCount) dropSplitPlan();
+    if (next === 'typed') fill(1);
+    setMode(next);
   };
+  const fill = (part) => { setTyped(null); setFraction(part); setError(''); };
+  const type = (value) => {
+    const over = num(value) > remaining;
+    if (mode !== 'typed') changeMode('typed');
+    setTyped(over ? String(remaining) : value);
+    setFraction(0);
+    setError(over ? `En fazla kalan tutar yazılabilir: ${tl(remaining)}` : '');
+  };
+  const pickMethod = (next) => {
+    setMethodId(next.id);
+    setError('');
+    if (isGiftMethod(next) && mode !== 'items') changeMode('items');
+  };
+  const pickItem = (item, count) => { setPicked((current) => ({ ...current, [item.id]: count })); setError(''); };
 
-  const handleComplimentaryConfirm = async (complimentaryData) => {
-    if (selectedProducts.length === 0) {
-      throw new Error('İkram edilecek ürünleri seçmelisiniz.');
-    }
-    setIsPaying(true);
-    clearPaymentError();
-    try {
-      const response = await saleApi('/app/addition/payments/complimentary/products', {
+  const send = () => {
+    if (isGift) {
+      return saleApi('/app/addition/payments/complimentary/products', {
         method: 'POST',
         body: JSON.stringify({
           addition_id: additionId,
-          selected_products: selectedProducts,
-          complimentary_type_id: complimentaryData.type_id,
-          complimentary_note: complimentaryData.note,
+          selected_products: pickedList,
+          complimentary_type_id: String(giftType),
+          complimentary_note: giftNote.trim(),
         }),
         skipLoading: true,
       });
-      await processPaymentResponse(response, selectedTotal);
-      setShowComplimentaryModal(false);
-      onSuccess?.('Ödeme ikram olarak alındı.');
-    } catch (error) {
-      throw error;
+    }
+    if (mode === 'items') {
+      return saleApi('/app/addition/payments/products/pay', {
+        method: 'POST',
+        body: JSON.stringify({ addition_id: additionId, payment_type: methodId, selected_products: pickedList }),
+        skipLoading: true,
+      });
+    }
+    return saleApi('/app/addition/payments/add', {
+      method: 'POST',
+      body: JSON.stringify({ addition_id: additionId, payment_type: methodId, amount }),
+      skipLoading: true,
+    });
+  };
+
+  const payLock = useRef(false);
+  const handlePay = async () => {
+    if (payLock.current || busy) return;
+    if (currentAccountOnly && !method) { setError('Bu cihazda ödeme alma kapalı ve Cari ödeme yöntemi tanımlı değil.'); return; }
+    if (!method) { setError('Ödeme yöntemi seçin.'); return; }
+    if (isGift && mode !== 'items') { setError('Tutar bazlı ikram alınamaz, ürün seçerek ilerleyin.'); return; }
+    if (!(amount > 0)) { setError(mode === 'items' ? 'Önce ürün seçin.' : 'Tutarı yazın.'); return; }
+    if (isGift && giftType == null) { setError('İkram tipini seçin.'); return; }
+    if (isGift && !giftNote.trim()) { setError('İkram notunu yazın.'); return; }
+
+    payLock.current = true;
+    setIsPaying(true);
+    setError('');
+    try {
+      if (isCurrentAccountMethod(method) && !await additionHasCustomer(additionId)) {
+        setError('customer');
+        return;
+      }
+      const response = await send();
+      if (!isGift && Number(methodId) === 2) openCashDrawer().catch(console.error);
+      if (response.print_warning) onError(response.print_warning);
+      if (response.close === 1) {
+        await onPaymentSuccess(true);
+        return;
+      }
+      if (mode === 'split' && activeShare) {
+        const [, index] = activeShare;
+        setSplitPlan((plan) => ({ ...plan, paid: plan.paid.map((paid, i) => paid || i === index) }));
+        setShareIndex(null);
+      }
+      setPicked({});
+      setGiftNote('');
+      setTyped(null);
+      setFraction(1);
+      onNotice(isGift ? `${tl(amount)} ikram edildi` : `${tl(amount)} alındı`);
+      await refreshPaymentData();
+      await onPaymentSuccess(false);
+    } catch (err) {
+      setError(err.message || 'Ödeme alınamadı.');
     } finally {
+      payLock.current = false;
       setIsPaying(false);
     }
   };
 
-  const handleRemovePayment = (paymentId) => {
-    onConfirm?.({
-      title: 'Ödemeyi kaldır',
-      message: 'Bu ödemeyi adisyondan kaldırmak istediğinize emin misiniz?',
-      onConfirm: async () => {
-        try {
-          await saleApi('/app/addition/payments/delete', {
-            method: 'POST',
-            body: JSON.stringify({ payment_id: paymentId, addition_id: additionId }),
-            skipLoading: true,
+  const handleRemovePayment = (payment, name) => onConfirm({
+    title: 'Ödeme kaldırılsın mı?',
+    message: `${name}, ${tl(payment.amount)} adisyondan kaldırılır.`,
+    confirmLabel: 'Ödemeyi kaldır',
+    onConfirm: async () => {
+      setIsRefreshing(true);
+      setError('');
+      try {
+        await saleApi('/app/addition/payments/delete', {
+          method: 'POST',
+          body: JSON.stringify({ payment_id: payment.id, addition_id: additionId }),
+          skipLoading: true,
+        });
+        const index = payments.findIndex((item) => item.id === payment.id);
+        const list = await refreshPaymentData();
+        if (list) {
+          // Kişi ödemesi silindiyse o kişi yeniden "kalan" olur.
+          setSplitPlan((plan) => {
+            if (!plan) return null;
+            const baselinePaymentCount = Math.max(0, (plan.baselinePaymentCount ?? 0) - (index < (plan.baselinePaymentCount ?? 0) ? 1 : 0));
+            return { ...plan, baselinePaymentCount, paid: recomputePaidFromPayments(plan.shares, list, baselinePaymentCount) };
           });
-          const payments = await refreshPaymentData(true);
-          if (payments) {
-            setSplitPlan((prev) => (
-              prev
-                ? { ...prev, paid: recomputePaidFromPayments(prev.shares, payments, prev.baselinePaymentCount) }
-                : null
-            ));
-          }
-          await onPaymentSuccess(false);
-        } catch (error) {
-          showPaymentError(error.message);
         }
-      },
-    });
-  };
+        await onPaymentSuccess(false);
+      } catch (err) {
+        setError(err.message || 'Ödeme kaldırılamadı.');
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+  });
 
-  const totalPaid = useMemo(
-    () => additionPayments.reduce((acc, p) => acc + parseFloat(p.amount), 0),
-    [additionPayments],
-  );
-
-  const handleSplitConfirm = useCallback((preview) => {
-    setSplitPlan({
-      shares: preview.shares,
-      personCount: preview.personCount,
-      baseTotal: preview.total,
-      baselinePaymentCount: additionPayments.length,
-      paid: Array(preview.personCount).fill(false),
-    });
-    setActiveShareIndex(null);
-  }, [additionPayments.length]);
-
-  const handleSelectShare = useCallback((amount, index) => {
-    setActiveShareIndex(index);
-    setKeypadValue(amount.toFixed(2));
-    setSelectedProducts([]);
+  // Enter ödemeyi alır, Boşluk kalan tutarı yazar. Rakamlar Keypad'de.
+  const keys = useRef({});
+  keys.current = { pay: remaining > 0 ? handlePay : undefined, fillRemaining: () => { if (mode !== 'items' || !pickedList.length) { changeMode('typed'); fill(1); } }, busy };
+  useEffect(() => {
+    const onKey = (event) => {
+      if (event.key !== 'Enter' && event.code !== 'Space') return;
+      if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented || keyBelongsToTarget(event)) return;
+      if (document.querySelector('dialog[open],[role=menu],.npop')) return;
+      event.preventDefault();
+      const now = keys.current;
+      if (event.repeat || now.busy) return;
+      if (event.key === 'Enter') now.pay?.();
+      else now.fillRemaining();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const isComplimentary = complimentaryPaymentMethod && selectedMethod == complimentaryPaymentMethod.id;
-  const isOverlayActive = isLoadingPaymentData || isRefreshing || isPaying;
-  const renderPayButton = () => (
-    <button
-      type="button"
-      onClick={handlePay}
-      disabled={isOverlayActive || !selectedMethod || parseFloat(keypadValue) <= 0}
-      className={`w-full p-4 text-lg font-bold transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${
-        isComplimentary
-          ? 'rounded-lg bg-orange-600 text-white hover:bg-orange-700'
-          : `${saleBtn.primary} w-full p-4 text-lg`
-      }`}
-    >
-      {isPaying ? 'Ödeme alınıyor…' : (isComplimentary ? 'İkram Et' : 'Tahsil Et')}
-    </button>
+  const appElement = useMemo(() => document.querySelector('.app'), []);
+  const paidList = payments.length > 0 && (
+    <PaidList
+      payments={payments}
+      history={history}
+      products={products}
+      disabled={busy}
+      canRemove={(payment) => !currentAccountOnly || Number(payment.payment_type) === Number(defaultMethodId)}
+      onRemove={handleRemovePayment}
+    />
   );
-  const overlayMessage = isPaying
-    ? 'Ödeme işleniyor…'
-    : (isRefreshing ? 'Güncelleniyor…' : 'Ödeme verileri yükleniyor…');
+  const beside = paidList && appElement && createPortal(
+    <motion.div className="paidx" initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={mt.spring.smooth}>{paidList}</motion.div>,
+    appElement,
+  );
+
+  if (remaining <= 0 && !isPaying) {
+    return (
+      <>
+        <Head title="Ödemeler" sub={title} back={onClose} />
+        <div className="pb">
+          <div className="due"><b className="due-n num"><Money v={0} /></b><small>Kalan yok</small></div>
+          {loading && <Loading />}
+          {paidList && <div className="paid-m">{paidList}</div>}
+          {error && <div className="err" role="alert">{error}</div>}
+          {!loading && !payments.length && <p className="soft pad">Ödenecek tutar yok. Önce ürün ekleyin.</p>}
+        </div>
+        {beside}
+      </>
+    );
+  }
+
+  const typing = mode === 'typed' && typed !== null;
+  const text = typing ? typedText(typed) : tl(amount);
 
   return (
     <>
-      {splitPlan && (
-        <div className="theme-modal-shell pointer-events-none fixed inset-y-0 left-0 z-[65] hidden items-center p-5 sm:flex">
-          <div className="pointer-events-auto">
-            <SplitBillSticky
-              plan={splitPlan}
-              activeShareIndex={activeShareIndex}
-              onSelectShare={handleSelectShare}
-              onDismiss={dismissSplitPlan}
-            />
-          </div>
+      <Head title="Ödeme" sub={title} back={busy ? () => {} : onClose} />
+      <div className="pb pay">
+        <div className="due">
+          <b className="due-n num" data-len={text.length > 12 ? 'l' : text.length > 9 ? 'm' : undefined} data-type={typing || undefined} aria-live="polite">
+            {typing ? text : <Money v={amount} />}
+          </b>
+          <small>{amount === remaining ? 'Kalanın tamamı' : `Kalan ${tl(remaining)}`}</small>
         </div>
-      )}
-
-      <div className="theme-modal-shell payment-modal-backdrop fixed inset-0 z-50 flex items-stretch justify-center bg-black/70 p-0 backdrop-blur-sm lg:items-center lg:p-4">
-        <div ref={modalRef} tabIndex={-1} className="payment-modal relative flex h-[100dvh] max-h-[100dvh] w-full max-w-7xl flex-col overflow-hidden rounded-none border border-slate-700 bg-slate-800 shadow-2xl outline-none lg:h-auto lg:max-h-[90vh] lg:flex-row lg:rounded-2xl">
-          {isOverlayActive && (
-            <div className="absolute inset-0 z-[60] flex flex-col items-center justify-center bg-slate-900/80 backdrop-blur-[2px]">
-              <SaleSpinner className="h-10 w-10 text-blue-400" />
-              <p className="mt-3 text-sm font-medium text-white">{overlayMessage}</p>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={onClose}
-            disabled={isPaying || isRefreshing}
-            className="absolute right-4 top-4 z-10 flex h-9 w-9 items-center justify-center rounded-full bg-slate-700/50 text-2xl text-slate-400 transition-colors hover:bg-slate-600 disabled:opacity-40"
-          >
-            ×
-          </button>
-
-          {splitPlan && (
-            <div className="border-b border-slate-700 bg-amber-50/5 p-3 sm:hidden">
-              <SplitBillSticky
-                plan={splitPlan}
-                activeShareIndex={activeShareIndex}
-                onSelectShare={handleSelectShare}
-                onDismiss={dismissSplitPlan}
-                compact
-              />
-            </div>
-          )}
-
-          <div className="payment-modal-scroll flex min-h-0 flex-1 flex-col overflow-y-auto lg:contents">
-          <div className="flex w-full flex-col p-4 sm:p-8 lg:w-1/2">
-            <div className="mb-1 flex items-center justify-between gap-3">
-              <h3 className="text-2xl font-bold text-white">Ödeme Ekranı</h3>
-              {cartTotals.remaining > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setShowSplitModal(true)}
-                  disabled={isOverlayActive}
-                  className={`${saleBtn.ghost} shrink-0 !min-h-[36px] gap-2 px-3 py-1.5 text-xs sm:text-sm`}
-                  title="Hesabı böl"
-                >
-                  <svg className="h-4 w-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden>
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                  </svg>
-                  <span className="hidden sm:inline">Hesabı böl</span>
-                </button>
-              )}
-            </div>
-            <div className="payment-product-list mt-4 flex-1 overflow-y-auto pr-2">
-              {paymentProducts.length > 0 ? paymentProducts.map((item) => (
-                <PaymentProductItem
-                  key={item.id}
-                  item={item}
-                  onSelect={handleProductSelect}
-                  onQuantityChange={handleProductQuantityChange}
-                  isSelected={selectedProducts.some((p) => p.id === item.id)}
-                  disabled={isOverlayActive}
-                />
-              )) : (
-                <p className="py-4 text-center text-slate-400">Ödenecek ürün bulunmuyor.</p>
-              )}
-            </div>
-            <div className="mt-auto shrink-0 space-y-2 border-t border-slate-700 pt-6">
-              <div className="flex justify-between text-lg font-semibold text-slate-400">
-                <span>Seçili Toplam</span>
-                <span>{selectedTotal.toFixed(2).replace('.', ',')} ₺</span>
-              </div>
-              <div className="flex justify-between text-2xl font-bold text-slate-300">
-                <span>Adisyon Kalan</span>
-                <span className="text-green-400">{cartTotals.remaining.toFixed(2).replace('.', ',')} ₺</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="flex w-full flex-col bg-slate-900 p-4 sm:p-8 lg:w-1/2 lg:rounded-r-2xl">
-            {additionPayments.length > 0 && (
-              <div className="mt-2 flex-grow-0 rounded-lg border border-slate-700 bg-slate-800 p-3">
-                <h4 className="mb-2 shrink-0 text-sm text-slate-400">Alınan Ödemeler</h4>
-                <div className="max-h-24 overflow-y-auto pr-2">
-                  {additionPayments.map((p) => (
-                    <div key={p.id} className="mt-2 flex items-center justify-between text-sm font-semibold">
-                      <span className="flex min-w-0 items-center gap-1.5 text-slate-300">
-                        <span className="truncate">{p.payment_name || p.payment_friendly_name}</span>
-                        <ActorBadge
-                          initials={p.user_initials}
-                          display={p.user_display}
-                          date={p.date}
-                          time={p.time}
-                          className="shrink-0"
-                        />
-                        <small className="ml-1 shrink-0 text-slate-500">{p.time}</small>
-                      </span>
-                      <div className="flex items-center text-white">
-                        <span>{parseFloat(p.amount).toFixed(2)} ₺</span>
-                        {(!currentAccountOnly || Number(p.payment_type) === Number(lockedMethodId)) && (
-                          <button type="button" onClick={() => handleRemovePayment(p.id)} disabled={isOverlayActive} className="ml-2 text-lg text-slate-500 transition-colors hover:text-red-400 disabled:opacity-40">×</button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <div className="mt-2 shrink-0 border-t border-slate-700 pt-2">
-                  <div className="flex justify-between font-semibold">
-                    <span className="text-slate-300">Toplam</span>
-                    <span className="text-white">{totalPaid.toFixed(2)} ₺</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            <div className="flex flex-1 flex-col justify-center">
-              <div className="rounded-lg p-3 text-center font-mono text-3xl tracking-wider text-white">
-                <span>{parseFloat(keypadValue || 0).toFixed(2).replace('.', ',')}</span>
-                <span className="ml-1 text-2xl">₺</span>
-              </div>
-              <Keypad
-                value={keypadValue}
-                onValueChange={setKeypadValue}
-                showFractionButtons
-                cartTotals={cartTotals}
-                disabled={isOverlayActive || isLoadingPaymentData || isRefreshing || isPaying}
-                keyboard={selectedProducts.length === 0}
-              />
-            </div>
-
-            <div className="mt-auto">
-              {currentAccountOnly && (
-                <p className="mt-4 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-                  Bu cihazda ödeme alma kapalı. Yalnızca Cari'ye yazabilirsiniz.
-                </p>
-              )}
-              <div className="mb-3 mt-4 grid grid-cols-2 gap-2 sm:grid-cols-3 sm:gap-3">
-                {visibleMethods.map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    disabled={isOverlayActive}
-                    onClick={() => setSelectedMethod(m.id)}
-                    className={`rounded-lg border p-3 text-xs font-semibold transition-colors ${
-                      selectedMethod === m.id
-                        ? (complimentaryPaymentMethod && m.id === complimentaryPaymentMethod.id
-                          ? 'border-orange-600 bg-orange-600 text-white'
-                          : `${saleBtn.choice(true)} text-xs`)
-                        : `${saleBtn.choice(false)} text-xs`
-                    }`}
-                  >
-                    {m.friendly_name}
-                  </button>
-                ))}
-              </div>
-              <div className="hidden lg:block">
-                {renderPayButton()}
-              </div>
-            </div>
-          </div>
-          </div>
-
-          <div className="payment-paybar shrink-0 border-t border-slate-700 bg-slate-900 px-4 pt-3 lg:hidden">
-            {renderPayButton()}
-          </div>
-
-          <SaleToast
-            message={paymentError}
-            onDismiss={clearPaymentError}
-            className="absolute left-6 right-16 top-4 z-[70]"
+        {currentAccountOnly && <p className="soft">Bu cihazda ödeme alma kapalı. Yalnızca Cari&apos;ye yazabilirsiniz.</p>}
+        <div className="opts meth" role="group" aria-label="Ödeme yöntemi">
+          {visibleMethods.map((item) => {
+            const Icon = methodIcon(nameOf(item));
+            return (
+              <Opt key={item.id} on={method === item} disabled={busy} onClick={() => pickMethod(item)}>
+                <Icon {...ic} /><span>{nameOf(item)}</span>
+              </Opt>
+            );
+          })}
+        </div>
+        <SegmentedControl
+          fullWidth
+          label="Ödeme şekli"
+          value={mode}
+          onValueChange={changeMode}
+          options={[{ value: 'typed', label: 'Tutar' }, { value: 'items', label: 'Ürün seç' }, { value: 'split', label: 'Hesabı böl' }]}
+        />
+        <div className="kp" hidden={mode !== 'typed'}>
+          <Keypad
+            value={typed ?? String(amount)}
+            onValueChange={type}
+            disabled={busy}
+            keyboard={mode !== 'items' || !pickedList.length}
+            fraction={fraction}
+            onFraction={fill}
           />
         </div>
+        {mode === 'items' && (
+          <div className="picks">
+            {loading && <Loading />}
+            {!loading && !payable.length && <p className="soft pad">Ödenecek ürün bulunmuyor.</p>}
+            {payable.map((item) => {
+              const max = Number(item.amount);
+              const count = picked[item.id] || 0;
+              return (
+                <div key={item.id}>
+                  <Checkbox
+                    label={[item.name, item.variant_display, max > 1 && `${max} adet`].filter(Boolean).join(', ')}
+                    checked={count > 0}
+                    disabled={busy}
+                    onCheckedChange={(checked) => pickItem(item, checked ? max : 0)}
+                  />
+                  {count > 0 && max > 1
+                    ? <Step n={count} max={max} name={item.name} disabled={busy} set={(next) => pickItem(item, next)} />
+                    : <span className="num">{tl(item.product_price * max)}</span>}
+                </div>
+              );
+            })}
+          </div>
+        )}
+        {isGift && mode === 'items' && (
+          <div className="gift">
+            <div className="wrap" role="group" aria-label="İkram tipi">
+              {giftTypes.map((item) => (
+                <button key={item.id} type="button" className="pill" title={item.description || undefined} aria-pressed={giftType === item.id} onClick={() => { setGiftType(item.id); setError(''); }}>{item.name}</button>
+              ))}
+            </div>
+            <label className="fld">
+              İkram notu
+              <textarea rows={2} maxLength={500} value={giftNote} placeholder="Neden ikram edildi" onChange={(event) => { setGiftNote(event.target.value); setError(''); }} />
+            </label>
+          </div>
+        )}
+        {mode === 'split' && splitPlan && (
+          <div className="splt">
+            <div className="kv mid">
+              <span>{paidShareCount ? 'Kalan kişi' : 'Kaç kişi'}{paidShareCount > 0 && <small>{paidShareCount} kişi ödedi</small>}</span>
+              <Step
+                n={Math.max(1, openShares.length)}
+                min={paidShareCount ? 1 : 2}
+                max={99 - paidShareCount}
+                name="Kişi"
+                disabled={busy}
+                set={(people) => { setSplitPlan((plan) => splitRemaining(plan, remaining, people, payments.length)); setShareIndex(null); }}
+              />
+            </div>
+            <div className="wrap shares" role="group" aria-label="Hangi kişi ödüyor?">
+              {splitPlan.shares.map((share, index) => (
+                <button key={index} type="button" className="pill" disabled={splitPlan.paid[index] || busy} aria-pressed={activeShare?.[1] === index} onClick={() => setShareIndex(index)}>
+                  <span>{index + 1}. kişi</span><span className="num soft">{splitPlan.paid[index] ? 'ödedi' : tl(share)}</span>
+                </button>
+              ))}
+            </div>
+            {paidShareCount > 0 && <Button variant="ghost" size="sm" disabled={busy} onClick={() => { dropSplitPlan(); setMode('typed'); fill(1); }}>Bölmeyi bırak</Button>}
+          </div>
+        )}
+        {paidList && <div className="paid-m">{paidList}</div>}
       </div>
-
-      {showSplitModal && (
-        <SplitBillModal
-          remainingTotal={cartTotals.remaining}
-          onClose={() => setShowSplitModal(false)}
-          onConfirm={handleSplitConfirm}
-        />
-      )}
-
-      {showComplimentaryModal && (
-        <ComplimentaryModal
-          selectedProducts={selectedProducts}
-          paymentProducts={paymentProducts}
-          amount={parseFloat(keypadValue)}
-          onClose={() => setShowComplimentaryModal(false)}
-          onConfirm={handleComplimentaryConfirm}
-        />
-      )}
+      <footer className="pf">
+        {error && (
+          <div className="err" role="alert">
+            {error === 'customer'
+              ? <><span>Cari ödeme için müşteri gerekli.</span><Button variant="secondary" size="sm" onClick={() => onCustomer(methodId)}>Müşteri seç</Button></>
+              : error}
+          </div>
+        )}
+        <Button size="lg" loading={isPaying} disabled={isRefreshing} onClick={handlePay}>
+          {amount > 0 ? `${tl(amount)} ${isGift ? 'ikram et' : 'al'}` : 'Ödeme al'}
+        </Button>
+      </footer>
+      {beside}
     </>
   );
 }

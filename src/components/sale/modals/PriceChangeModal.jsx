@@ -1,13 +1,15 @@
 import { useCallback, useState } from 'react';
+import useEscapeClose from '../../../hooks/useEscapeClose';
 import { saleApi } from '../../../lib/saleApi';
 import Keypad from '../Keypad';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from '../ui/SaleModal';
+import { Button, Head, tl } from '../../ui/ui';
 
 export default function PriceChangeModal({
   product, additionId, onClose, onUpdated, onError,
 }) {
   const [newPrice, setNewPrice] = useState(String(product.product_price));
   const [loading, setLoading] = useState(false);
+  useEscapeClose(loading ? undefined : onClose);
 
   const handleSubmit = useCallback(async () => {
     if (loading || parseFloat(newPrice) < 0) return;
@@ -19,7 +21,7 @@ export default function PriceChangeModal({
           type: 'price',
           addition_id: additionId,
           product_id: product.id,
-          price: newPrice,
+          price: parseFloat(newPrice) || 0,
         }),
       });
       onUpdated(additionId);
@@ -32,26 +34,13 @@ export default function PriceChangeModal({
   }, [additionId, loading, newPrice, onClose, onError, onUpdated, product.id]);
 
   return (
-    <SaleModalOverlay onClose={onClose} className="max-w-sm" zIndex="z-[55]">
-      <SaleModalHeader title="Fiyat değiştir" subtitle={product.name} onClose={onClose} />
-      <SaleModalBody>
-        <div className="mb-4 rounded-lg p-3 text-center font-mono text-3xl tracking-wider text-white">
-          {parseFloat(newPrice || 0).toFixed(2).replace('.', ',')}
-          <span className="ml-1 text-2xl">₺</span>
-        </div>
-        <Keypad
-          value={newPrice}
-          onValueChange={setNewPrice}
-          disabled={loading}
-          onEnter={handleSubmit}
-        />
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" onClick={onClose} className={saleBtn.ghost}>Vazgeç</button>
-        <button type="button" onClick={handleSubmit} disabled={loading} className={saleBtn.primary}>
-          {loading ? 'Kaydediliyor…' : 'Fiyatı değiştir'}
-        </button>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+    <>
+      <Head title="Fiyat değiştir" sub={`${product.name}, şu an ${tl(product.product_price)}`} back={onClose} />
+      <div className="pb">
+        <div className="due"><b className="due-n num" data-type="" aria-live="polite">{tl(newPrice)}</b></div>
+        <Keypad value={newPrice} onValueChange={setNewPrice} disabled={loading} onEnter={handleSubmit} />
+      </div>
+      <footer className="pf"><Button size="lg" loading={loading} onClick={handleSubmit}>Fiyatı değiştir</Button></footer>
+    </>
   );
 }

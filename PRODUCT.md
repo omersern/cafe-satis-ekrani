@@ -36,7 +36,7 @@ Tarayıcıda, çoğunlukla masaüstü ve dokunmatik ekranlarda çalışır. Kull
 
 ## Evidence on Hand
 
-Çalışan React, Tailwind ve Vite web uygulaması; mevcut sayfa ve componentler ürün davranışının birincil kaynağıdır. Yeni ticari iddia veya harici kanıt üretilmemelidir.
+Çalışan React ve Vite web uygulaması; mevcut sayfa ve componentler ürün davranışının birincil kaynağıdır. Yeni ticari iddia veya harici kanıt üretilmemelidir.
 
 ## Product Principles
 

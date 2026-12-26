@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { SaleModalBody, SaleModalFooter, SaleModalHeader, SaleModalOverlay, saleBtn } from './ui/SaleModal';
-import SaleSubmitButton from './ui/SaleSubmitButton';
+import useEscapeClose from '../../hooks/useEscapeClose';
+import { Button, Head, Opt, Step, tl } from '../ui/ui';
 
 function isTruthyFlag(value) {
   return value === 1 || value === true || value === '1';
@@ -22,6 +22,7 @@ export default function BundleModal({
   const [selectedOptions, setSelectedOptions] = useState({});
 
   const handleClose = isSubmitting ? undefined : onClose;
+  useEscapeClose(handleClose);
 
   const productGroups = useMemo(
     () => bundleGroups
@@ -122,7 +123,9 @@ export default function BundleModal({
     return bundleData;
   };
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (isSubmitting) return;
     const missingRequired = productGroups.filter((group) => {
       if (!isTruthyFlag(group.is_required)) return false;
       const selected = selectedOptions[group.id];
@@ -133,7 +136,7 @@ export default function BundleModal({
     });
 
     if (missingRequired.length > 0) {
-      setValidationError('Lütfen zorunlu menü seçimlerini yapın.');
+      setValidationError(`Zorunlu seçim: ${missingRequired.map((group) => group.name).join(', ')}`);
       return;
     }
 
@@ -156,118 +159,59 @@ export default function BundleModal({
   const hasContent = productGroups.length > 0 || productFixedItems.length > 0;
 
   return (
-    <SaleModalOverlay onClose={handleClose} className="max-w-lg">
-      <SaleModalHeader title={product.name} subtitle="Menü seçimlerini yapın" onClose={handleClose} />
-      <SaleModalBody className="space-y-4">
-        {validationError && (
-          <p className="rounded-2xl bg-amber-500/10 px-3 py-2 text-sm text-amber-200 ring-1 ring-amber-500/20">{validationError}</p>
+    <form className="pane-form" onSubmit={handleSubmit}>
+      <Head title={product.name} sub={`Menü, ${tl(bundlePrice)}`} back={onClose} />
+      <div className="pb">
+        {!hasContent && <p className="soft">Bu menü için içerik tanımlanmamış.</p>}
+        {productFixedItems.length > 0 && (
+          <fieldset>
+            <legend>Menüye dahil</legend>
+            <p className="soft">{productFixedItems.map((item) => item.product_name).join(', ')}</p>
+          </fieldset>
         )}
-
-        {!hasContent ? (
-          <p className="text-center text-sm text-slate-400">Bu menü için içerik tanımlanmamış.</p>
-        ) : (
-          <>
-            {productFixedItems.length > 0 && (
-              <div>
-                <h4 className="mb-2 font-semibold text-white">Menüye dahil</h4>
-                <div className="flex flex-wrap gap-2">
-                  {productFixedItems.map((item) => (
-                    <span
-                      key={item.id}
-                      className="rounded-lg border border-slate-600 bg-slate-700/80 px-3 py-2 text-sm text-slate-200"
-                    >
-                      {item.product_name}
-                    </span>
-                  ))}
-                </div>
+        {productGroups.map((group) => {
+          const isMultiple = isTruthyFlag(group.is_multiple);
+          const selected = selectedOptions[group.id];
+          return (
+            <fieldset key={group.id} disabled={isSubmitting}>
+              <legend>
+                {group.name}
+                <small>{isTruthyFlag(group.is_required) ? ' zorunlu' : ''}{isMultiple ? ' birden fazla seçilebilir' : ''}</small>
+              </legend>
+              <div className="opts">
+                {bundleOptions
+                  .filter((option) => Number(option.group_id) === Number(group.id))
+                  .sort((x, y) => (x.sort ?? 0) - (y.sort ?? 0))
+                  .map((option) => {
+                    const price = parseFloat(option.product_price ?? 0);
+                    return (
+                      <Opt
+                        key={option.id}
+                        on={isMultiple
+                          ? (selected || []).some((id) => Number(id) === Number(option.product_id))
+                          : Number(selected) === Number(option.product_id)}
+                        onClick={() => handleOptionSelect(group.id, option.product_id, isMultiple)}
+                      >
+                        <span>{option.product_name}</span>
+                        {price > 0 && <span className="num soft">{tl(price)}</span>}
+                      </Opt>
+                    );
+                  })}
               </div>
-            )}
-
-            {productGroups.map((group) => {
-              const options = bundleOptions
-                .filter((o) => Number(o.group_id) === Number(group.id))
-                .sort((a, b) => (a.sort ?? 0) - (b.sort ?? 0));
-              const isMultiple = isTruthyFlag(group.is_multiple);
-              const isRequired = isTruthyFlag(group.is_required);
-
-              return (
-                <div key={group.id}>
-                  <h4 className="mb-3 font-semibold text-white">
-                    {group.name}
-                    {isRequired && <span className="ml-1 text-rose-400">*</span>}
-                    {isMultiple && (
-                      <span className="ml-2 text-xs text-blue-400">(çoklu seçim)</span>
-                    )}
-                  </h4>
-                  <div className="grid grid-cols-2 gap-2">
-                    {options.map((option) => {
-                      const selected = selectedOptions[group.id];
-                      const isSelected = isMultiple
-                        ? (selected || []).some((id) => Number(id) === Number(option.product_id))
-                        : Number(selected) === Number(option.product_id);
-                      const price = parseFloat(option.product_price ?? 0);
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={() => handleOptionSelect(group.id, option.product_id, isMultiple)}
-                          className={`rounded-lg border p-3 text-sm font-medium transition-colors ${
-                            isSelected
-                              ? 'border-amber-500 bg-amber-600 text-white'
-                              : 'border-slate-600 bg-slate-700 text-slate-200 hover:border-slate-500'
-                          }`}
-                        >
-                          <span>{option.product_name}</span>
-                          {price > 0 && (
-                            <div className="mt-0.5 text-xs opacity-75">{price.toFixed(2)} ₺</div>
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              );
-            })}
-          </>
-        )}
-
-        <div className="border-t border-slate-700 pt-4">
-          <h4 className="mb-2 text-center font-semibold text-white">Miktar</h4>
-          <div className="flex items-center justify-center gap-4">
-            <button type="button" disabled={isSubmitting} onClick={() => setQuantity((q) => Math.max(1, q - 1))} className={saleBtn.qty}>-</button>
-            <span className="w-14 text-center font-mono text-3xl text-white">{quantity}</span>
-            <button type="button" disabled={isSubmitting} onClick={() => setQuantity((q) => q + 1)} className={saleBtn.qty}>+</button>
-          </div>
-        </div>
-
-        <textarea
-          value={note}
-          disabled={isSubmitting}
-          onChange={(e) => setNote(e.target.value.slice(0, 100))}
-          placeholder="Sipariş notu (opsiyonel)"
-          className={`${saleBtn.input} resize-none`}
-          rows={2}
-          maxLength={100}
-        />
-
-        <div className="rounded-lg bg-slate-700 p-3 text-center space-y-1">
-          {normalTotal > 0 && normalTotal !== bundlePrice && (
-            <div className="text-xs text-slate-400 line-through">{normalTotal.toFixed(2)} ₺</div>
-          )}
-          {savings > 0 && (
-            <div className="text-xs text-emerald-400">{savings.toFixed(2)} ₺ tasarruf</div>
-          )}
-          <div className="text-xs text-slate-400">Menü fiyatı</div>
-          <div className="text-xl font-bold text-white">{(bundlePrice * quantity).toFixed(2)} ₺</div>
-        </div>
-      </SaleModalBody>
-      <SaleModalFooter>
-        <button type="button" disabled={isSubmitting} onClick={onClose} className={saleBtn.ghost}>İptal</button>
-        <SaleSubmitButton loading={isSubmitting} onClick={handleSubmit} className={saleBtn.primary} disabled={!hasContent}>
-          Adisyona ekle
-        </SaleSubmitButton>
-      </SaleModalFooter>
-    </SaleModalOverlay>
+            </fieldset>
+          );
+        })}
+        <label className="fld">
+          Sipariş notu, isteğe bağlı
+          <input value={note} maxLength={100} disabled={isSubmitting} autoComplete="off" onChange={(event) => setNote(event.target.value.slice(0, 100))} />
+        </label>
+      </div>
+      <footer className="pf">
+        {validationError && <div className="err" role="alert">{validationError}</div>}
+        {savings > 0 && <div className="kv"><span>Ayrı ayrı {tl(normalTotal)}</span><span className="num">{tl(savings)} tasarruf</span></div>}
+        <div className="kv mid"><span>Adet</span><Step n={quantity} set={setQuantity} max={999} disabled={isSubmitting} name="Adet" /></div>
+        <Button size="lg" type="submit" loading={isSubmitting} disabled={!hasContent}>{tl(bundlePrice * quantity)} ekle</Button>
+      </footer>
+    </form>
   );
 }

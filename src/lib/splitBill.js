@@ -37,29 +37,6 @@ export function computeBillSplit(totalAmount, personCount) {
   };
 }
 
-export function formatTry(amount) {
-  return Number(amount).toFixed(2).replace('.', ',');
-}
-
-/** @param {number[]} shares */
-export function groupSharesByAmount(shares) {
-  const map = new Map();
-  for (const share of shares) {
-    const key = Math.round(share * 100);
-    map.set(key, (map.get(key) || 0) + 1);
-  }
-  return [...map.entries()]
-    .sort((a, b) => b[0] - a[0])
-    .map(([cents, count]) => ({ count, amount: cents / 100 }));
-}
-
-/** @param {number[]} shares */
-export function formatSplitPlanLines(shares) {
-  return groupSharesByAmount(shares).map(
-    ({ count, amount }) => `${count} kişi ${formatTry(amount)} TL ödeyecek`,
-  );
-}
-
 const AMOUNT_TOLERANCE = 0.011;
 
 function amountsMatch(a, b) {
@@ -90,4 +67,22 @@ export function recomputePaidFromPayments(shares, payments, baselinePaymentCount
 /** @deprecated use recomputePaidFromPayments — kept for tests */
 export function syncSplitPaidFlags(shares, paid, payments, baselinePaymentCount = 0) {
   return recomputePaidFromPayments(shares, payments, baselinePaymentCount);
+}
+
+/**
+ * Kalan tutarı kalan kişilere böler; ödenmiş paylar olduğu gibi kalır.
+ * @param {{ shares: number[], paid: boolean[], baselinePaymentCount?: number }|null} plan
+ */
+export function splitRemaining(plan, remaining, people, paymentCount = 0) {
+  const count = Math.max(1, Math.min(99, people));
+  const done = plan ? plan.shares.filter((_, i) => plan.paid[i]) : [];
+  const open = count === 1 ? [Math.round(remaining * 100) / 100] : computeBillSplit(remaining, count).shares;
+  const shares = [...done, ...open];
+  return {
+    shares,
+    personCount: shares.length,
+    baseTotal: Math.round(shares.reduce((a, b) => a + b, 0) * 100) / 100,
+    baselinePaymentCount: plan && done.length ? plan.baselinePaymentCount ?? 0 : paymentCount,
+    paid: shares.map((_, i) => i < done.length),
+  };
 }
