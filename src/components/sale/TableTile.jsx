@@ -90,9 +90,8 @@ export default function TableTile({
           {isClient && !offline && <i className="on-dot" title="Çevrimiçi" />}
           {offline && <WifiOff size={16} strokeWidth={1.75} role="img" aria-label="Program kapalı" />}
           {locked && <Lock size={15} strokeWidth={1.75} role="img" aria-label="Kilitli" />}
-          <i className="grow" />
-          <span className="tile-f">{caption}</span>
         </span>
+        <span className="tile-f">{caption}</span>
         {time ? <span className="tile-t">{time}</span> : status !== 'req' && <small className="tile-k">{stationTypeLabel(table.deviceType)}</small>}
         {occupied && remaining != null && status !== 'req' && <Amount v={remaining} />}
         {planned > 0 && <span className="bar"><i style={{ transform: `scaleX(${left <= 0 ? 1 : Math.min(1, left / (planned * 60))})` }} /></span>}

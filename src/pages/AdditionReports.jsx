@@ -14,6 +14,8 @@ import { saleApi } from '../lib/saleApi';
 
 const tableLabel = (addition) => [addition?.table_category, addition?.table_name].filter(Boolean).join(', ') || 'Hızlı satış';
 
+const closedAt = (addition) => (addition.closed_time || addition.time)?.slice(0, 5) || '';
+
 export default function AdditionReports() {
   const [rows, setRows] = useState([]);
   const [search, setSearch] = useState('');
@@ -107,12 +109,12 @@ export default function AdditionReports() {
           <div className="sheet tbl bl">
             {rows.length > 0 && (
               <table>
-                <thead><tr><th>No</th><th>Saat</th><th>Masa</th><th className="r">Ürün</th><th className="hide">Ödeme</th><th className="r">Tutar</th><th>Durum</th></tr></thead>
+                <thead><tr><th>No</th><th>Kapanış</th><th>Masa</th><th className="r">Ürün</th><th className="hide">Ödeme</th><th className="r">Tutar</th><th>Durum</th></tr></thead>
                 <tbody>
                   {rows.map((addition) => (
                     <tr key={addition.id} data-on={detail?.addition.id === addition.id || undefined} onClick={() => loadDetail(addition)}>
                       <td><button type="button" className="lnk num" aria-label={`Adisyon ${addition.id} detayı`}>{addition.id}</button></td>
-                      <td className="num">{addition.time?.slice(0, 5) || ''}</td>
+                      <td className="num">{closedAt(addition)}</td>
                       <td>{tableLabel(addition)}</td>
                       <td className="num r">{addition.product_count ?? 0}</td>
                       <td className="hide">{addition.payment_methods || <span className="soft">Alınmadı</span>}</td>
@@ -150,7 +152,7 @@ export default function AdditionReports() {
             aria-label={`Adisyon ${detail.addition.id}`}
             onPointerDown={(event) => { if (event.target.closest('.ph')) pull(event, event.currentTarget, () => setDetail(null)); }}
           >
-            <Head title={`Adisyon ${detail.addition.id}`} sub={[tableLabel(shown), detail.addition.time?.slice(0, 5)].filter(Boolean).join(', ')} close={() => setDetail(null)} />
+            <Head title={`Adisyon ${detail.addition.id}`} sub={[tableLabel(shown), closedAt(detail.addition)].filter(Boolean).join(', ')} close={() => setDetail(null)} />
             <div className="pb">
               {detailLoading && <Loading />}
               {!detailLoading && detail.data && (
