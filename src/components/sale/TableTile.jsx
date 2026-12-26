@@ -85,14 +85,14 @@ export default function TableTile({
           onMenu({ x: rect.left + 24, y: rect.top + 24 });
         }}
       >
+        <span className="tile-f">{caption}</span>
+        {time ? <span className="tile-t">{time}</span> : status !== 'req' && <small className="tile-k">{stationTypeLabel(table.deviceType)}</small>}
         <span className="tile-h">
-          <b>{table.name}</b>
+          <b style={{ '--n': table.name.length }}>{table.name}</b>
           {isClient && !offline && <i className="on-dot" title="Çevrimiçi" />}
           {offline && <WifiOff size={16} strokeWidth={1.75} role="img" aria-label="Program kapalı" />}
           {locked && <Lock size={15} strokeWidth={1.75} role="img" aria-label="Kilitli" />}
         </span>
-        <span className="tile-f">{caption}</span>
-        {time ? <span className="tile-t">{time}</span> : status !== 'req' && <small className="tile-k">{stationTypeLabel(table.deviceType)}</small>}
         {occupied && remaining != null && status !== 'req' && <Amount v={remaining} />}
         {planned > 0 && <span className="bar"><i style={{ transform: `scaleX(${left <= 0 ? 1 : Math.min(1, left / (planned * 60))})` }} /></span>}
         {selected && <motion.i layoutId="table-on" className="tile-on" transition={mt.spring.morph} />}
