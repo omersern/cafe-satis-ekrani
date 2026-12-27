@@ -39,7 +39,8 @@ export default function TimerTableModal({ table, canStop = false, onClose, onCha
       if (!response?.status) throw new Error(response?.message || 'Masa durdurulamadı');
       await onChanged?.();
       const result = response.data;
-      if (result) onNotice?.(`${table.name}, ${result.minutes} dakika, ${tl(result.amount)} adisyona eklendi.`);
+      if (result && timer.campaign) onNotice?.(`${table.name} kapandı, kampanya kartları beklemede`);
+      else if (result) onNotice?.(`${table.name}, ${result.minutes} dakika, ${tl(result.amount)} adisyona eklendi.`);
       onClose();
     } catch (error) { onError?.(error?.message || 'İşlem başarısız'); }
     finally { setBusy(false); }
@@ -66,7 +67,7 @@ export default function TimerTableModal({ table, canStop = false, onClose, onCha
       </div>
       <footer className="mf">
         <Button variant="secondary" size="lg" disabled={busy} onClick={onClose}>Kapat</Button>
-        {canStop && <Button variant="danger" size="lg" loading={busy} onClick={stop}>Süreyi durdur</Button>}
+        {canStop && <Button variant="danger" size="lg" loading={busy} onClick={stop}>{timer.campaign ? 'Masayı kapat' : 'Süreyi durdur'}</Button>}
       </footer>
     </Modal>
   );

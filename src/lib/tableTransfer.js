@@ -3,8 +3,10 @@
  *
  * Kaynakta aktif oturum/sayaç yoksa: herhangi bir hedef (birleştirme dahil).
  * Kaynakta aktif oturum/sayaç varsa: yalnızca aynı device_type ve oturumsuz hedef.
+ * Kampanya kartı takılı masa: süreli her masaya gider; doluysa oraya katılır, dolu bilgisayar hariç.
  * Mevcut masa her zaman kapalı.
  */
+import { isTimerTable } from './stationTypes.js';
 
 export function getTableAdditionId(table, timer) {
   return timer?.additionId || table?.additions?.[0]?.id || null;
@@ -22,19 +24,21 @@ export function evaluateTransferTarget({
   sourceTableId,
   sourceDeviceType = null,
   sourceHasActiveSession = false,
+  sourceHasCampaign = false,
   target,
   targetHasActiveSession = false,
 }) {
   const targetDeviceType = target?.deviceType || target?.device_type || null;
   const isCurrent = sourceTableId != null && Number(target?.id) === Number(sourceTableId);
-  const wrongServiceType = Boolean(
+  const wrongServiceType = sourceHasCampaign ? !isTimerTable(target) : Boolean(
     sourceHasActiveSession
     && sourceDeviceType
     && targetDeviceType
     && targetDeviceType !== sourceDeviceType,
   );
-  const unavailable = Boolean(sourceHasActiveSession && (targetHasActiveSession || wrongServiceType));
   const occupied = Boolean(target?.additions?.[0]);
+  const blocked = sourceHasCampaign ? targetDeviceType === 'pc' && (targetHasActiveSession || occupied) : targetHasActiveSession;
+  const unavailable = Boolean(sourceHasActiveSession && (blocked || wrongServiceType));
 
   let statusLabel = 'Boş';
   if (isCurrent) statusLabel = 'Mevcut';

@@ -2,11 +2,13 @@ import { forwardRef, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   CalendarDays, ChartNoAxesColumn, CloudOff, CloudUpload, LayoutGrid, Menu as MenuIcon, Moon, ReceiptText,
-  Settings as Cog, Sun, SunMedium, Tag, UserRound,
+  Settings as Cog, Sun, SunMedium, Tag, Ticket, UserRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import useAfkTimer from '../hooks/useAfkTimer';
 import { usePermissions } from '../hooks/usePermissions';
+import { getTablesState } from '../lib/api';
+import { campaignsKnown, hasCampaigns } from '../lib/campaigns';
 import { getInteractionMode, getScreenKeyboard, getSidebarPosition, INTERACTION_MODES } from '../lib/layout';
 import { PERMS } from '../lib/permissions';
 import { ROUTES } from '../lib/routes';
@@ -137,6 +139,8 @@ export default function AppShell({ children }) {
   const position = useStored(getSidebarPosition, 'wpos:sidebar-position-change');
   const touch = useStored(getInteractionMode, 'wpos:interaction-mode-change') === INTERACTION_MODES.touch;
   const keyboard = useStored(getScreenKeyboard, 'wpos:screen-keyboard-change');
+  const campaigns = useStored(hasCampaigns, 'wpos:campaigns-change');
+  useEffect(() => { if (!campaignsKnown()) getTablesState().catch(() => {}); }, []);
   const [menuOpen, setMenuOpen] = useState(false);
   useEdgeSwipe(touch, position, () => setMenuOpen(true));
 
@@ -144,6 +148,7 @@ export default function AppShell({ children }) {
   const side = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' }[position];
   const main = [
     can(PERMS.SELL_PRODUCTS) && [ROUTES.sale, 'Satış', LayoutGrid],
+    campaigns && can(PERMS.SELL_PRODUCTS) && [ROUTES.campaigns, 'Kampanyalar', Ticket],
     can(PERMS.VIEW_REPORTS) && [ROUTES.additionReports, 'Adisyonlar', ReceiptText],
     can(PERMS.VIEW_RESERVATIONS) && [ROUTES.reservations, 'Rezervasyon', CalendarDays],
   ].filter(Boolean);

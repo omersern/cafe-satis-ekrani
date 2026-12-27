@@ -7,6 +7,7 @@ export const ROUTES = {
   additionReports: '/reports/additions',
   tariffs: '/tariffs',
   reservations: '/reservations',
+  campaigns: '/campaigns',
   day: '/day',
   settings: '/settings',
 };

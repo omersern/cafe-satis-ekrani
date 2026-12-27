@@ -13,6 +13,11 @@ export const TABLE_PERMISSIONS = {
   TRANSFER: 'table.transfer',
 };
 
+export const CAMPAIGN_PERMISSIONS = {
+  SELL: 'campaign.sell',
+  CANCEL: 'campaign.cancel',
+};
+
 export const PERMS = {
   VIEW_METRO: 'view_metro',
   MANAGE_COMPUTERS: 'manage_computers',

@@ -24,7 +24,7 @@ function timeToIso(value) {
 }
 
 export default function StartTableModal({
-  tableId, tableName, isPc = false, deviceType, additionId = null, request, requestLabel, requestBusy, onApprove, onReject, onClose, onStarted, onSkip, onError,
+  tableId, tableName, isPc = false, deviceType, additionId = null, request, requestLabel, requestBusy, onApprove, onReject, onClose, onStarted, onSkip, onCampaigns, onError,
 }) {
   const [tariffs, setTariffs] = useState([]);
   const [tariffId, setTariffId] = useState('');
@@ -110,6 +110,7 @@ export default function StartTableModal({
           </div>
         )}
         <Button size="lg" type="submit" variant={request ? 'secondary' : 'primary'} loading={busy} disabled={!tariffId}>{request ? 'Bu ayarlarla aç' : 'Masayı aç'}</Button>
+        {onCampaigns && <Button variant="secondary" size="lg" disabled={busy} onClick={onCampaigns}>Kampanyayla aç</Button>}
         {onSkip && <Button variant="ghost" disabled={busy} onClick={onSkip}>Süre başlatmadan ürün ekle</Button>}
       </footer>
     </form>

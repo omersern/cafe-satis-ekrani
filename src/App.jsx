@@ -13,6 +13,7 @@ import Tariffs from './pages/Tariffs';
 import Day from './pages/Day';
 import Settings from './pages/Settings';
 import Reservations from './pages/Reservations';
+import Campaigns from './pages/Campaigns';
 import Setup from './pages/Setup';
 import Splash from './pages/Splash';
 import { Loading } from './components/ui/ui';
@@ -154,6 +155,18 @@ export default function App() {
             <RequirePaired>
               <Protected>
                 <Reservations />
+              </Protected>
+            </RequirePaired>
+          }
+        />
+        <Route
+          path={ROUTES.campaigns}
+          element={
+            <RequirePaired>
+              <Protected>
+                <RequireDayOpen>
+                  <Campaigns />
+                </RequireDayOpen>
               </Protected>
             </RequirePaired>
           }

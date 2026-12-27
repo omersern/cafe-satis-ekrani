@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, Banknote, Clock, Lock, LockOpen, Monitor, Play, Power, RotateCw } from 'lucide-react';
+import { ArrowRight, Banknote, Clock, Lock, LockOpen, Monitor, Play, Power, RotateCw, Ticket } from 'lucide-react';
 import { EmptyState } from '@/components/arc/empty-state/empty-state';
 import { getSettings, getTablesState, queueCommand, wakeComputer } from '../../lib/api';
 import { saleApi } from '../../lib/saleApi';
@@ -10,6 +10,7 @@ import {
   tableHasActiveSession,
 } from '../../lib/tableTransfer';
 import { isTimerTable } from '../../lib/stationTypes';
+import { hasCampaigns, tableHasCard } from '../../lib/campaigns';
 import { isClientOnline } from '../../lib/clientOnline';
 import { indexTimers, toTables } from '../../lib/tableState';
 import useEscapeClose from '../../hooks/useEscapeClose';
@@ -45,6 +46,7 @@ export default function TablesView({
   cart = null,
   onManageSession,
   onManageTimer,
+  onCampaigns,
   onPay,
   onTableDoubleClick,
   canStartTimer = false,
@@ -158,6 +160,7 @@ export default function TablesView({
     sourceTableId: source.id,
     sourceDeviceType: source.deviceType,
     sourceHasActiveSession: tableHasActiveSession(source, source.timer || timerOf(source)),
+    sourceHasCampaign: tableHasCard(source.id),
     target,
     targetHasActiveSession: tableHasActiveSession(target, timerOf(target)),
   });
@@ -177,7 +180,7 @@ export default function TablesView({
       });
       if (!response.status) throw new Error(response.message || 'Taşıma başarısız.');
       onMoveEnd?.();
-      await onTransferred?.(response.data);
+      await onTransferred?.(response.data, response.data?.held_cards ? response.message : null);
       live.current.refresh();
     } catch (error) {
       onError?.(error.message || 'Adisyon taşınamadı.');
@@ -377,6 +380,7 @@ export default function TablesView({
       additionId && canMoveTables && ['Masayı taşı', ArrowRight, () => onMove({ source: { ...table, timer }, additionId })],
       start && ['Masayı aç', Play, start],
       manage && ['Oturumu yönet', Clock, manage],
+      hasCampaigns() && isTimerTable(table) && ['Kampanya', Ticket, () => onCampaigns(table)],
       null,
       ...pc,
     ].filter((item) => item !== false && item !== undefined && (item !== null || pc.length));

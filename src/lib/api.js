@@ -1,5 +1,6 @@
 import { refreshSaleCatalog } from './saleCatalog';
 import { cloudFetch } from './cloudClient';
+import { setCampaigns } from './campaigns';
 import { setStationTypes } from './stationTypes';
 import { redirectToLogin, shouldClearStaffSession, hadStaffToken } from './sessionAuth';
 
@@ -68,6 +69,7 @@ export async function listComputers(params = {}) {
 export async function getTablesState() {
   const response = await cloudJson('/cafeapp/tables-state');
   setStationTypes(response?.data?.stationTypes);
+  if (response?.status) setCampaigns(response.data?.campaigns);
   return response;
 }
 
@@ -232,6 +234,11 @@ export async function startTableTimer(tableId, payload = {}) {
     method: 'POST',
     body: { tableId, ...payload },
   });
+}
+
+/** action: sell | attach | hold | end | undo | cancel */
+export async function campaignAction(action, body) {
+  return cloudJson(`/cafeapp/campaigns/${action}`, { method: 'POST', body });
 }
 
 export async function stopTableTimer(tableId, payload = {}) {

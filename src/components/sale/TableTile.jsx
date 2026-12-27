@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Clock, Lock, MoreHorizontal, Play, WifiOff } from 'lucide-react';
+import { Clock, Lock, MoreHorizontal, Play, Ticket, WifiOff } from 'lucide-react';
 import { elapsedSeconds, hms, plannedMinutes, remainingSeconds } from '../../lib/sessionTime';
 import { isClientOnline } from '../../lib/clientOnline';
 import { stationTypeLabel } from '../../lib/stationTypes';
@@ -20,6 +20,7 @@ export function tableStatus(table, timer, request) {
   if (!counter) return table.additions[0] ? 'order' : 'free';
   if (table.session?.sessionType === 'authority') return 'auth';
   if (counter.pausedAt) return 'paused';
+  if (timer?.endedCampaign) return 'bill';
   const left = remainingSeconds(counter);
   if (left == null) return 'open';
   if (left <= 0) return 'over';
@@ -50,7 +51,7 @@ export default function TableTile({
   const locked = table.status === 'locked';
   const left = counter ? remainingSeconds(counter) : null;
   const planned = plannedMinutes(counter);
-  const caption = target ? 'Buraya taşı' : status === 'req' ? requestLabel(request.durationMinutes) : CAPTIONS[status];
+  const caption = target ? (occupied ? 'Masaya katıl' : 'Buraya taşı') : timer?.endedCampaign && status === 'bill' ? 'Kartı bitti' : status === 'req' ? requestLabel(request.durationMinutes) : CAPTIONS[status];
   const time = counter ? `${left < 0 ? '+' : ''}${hms(left ?? elapsedSeconds(counter))}` : null;
   const quick = onManage ? ['Oturumu yönet', Clock, onManage] : onStart ? ['Masayı aç', Play, onStart] : null;
   const QuickIcon = quick?.[1];
@@ -75,7 +76,7 @@ export default function TableTile({
         aria-disabled={dim || undefined}
         aria-label={[
           table.name, stationTypeLabel(table.deviceType), caption, time && `${left > 0 ? 'kalan' : 'süre'} ${time}`,
-          occupied && remaining != null && `ödenecek ${tl(remaining)}`, locked && 'kilitli', isClient && (offline ? 'program kapalı' : 'çevrimiçi'),
+          occupied && remaining != null && `ödenecek ${tl(remaining)}`, timer?.campaign && 'kampanya kartlı', locked && 'kilitli', isClient && (offline ? 'program kapalı' : 'çevrimiçi'),
         ].filter(Boolean).join(', ')}
         onClick={onPick}
         onDoubleClick={(event) => { event.preventDefault(); onOpen(); }}
@@ -92,6 +93,7 @@ export default function TableTile({
           <b style={{ '--n': table.name.length }}>{table.name}</b>
           {isClient && !offline && <i className="on-dot" title="Çevrimiçi" />}
           {offline && <WifiOff size={16} strokeWidth={1.75} role="img" aria-label="Program kapalı" />}
+          {timer?.campaign && <Ticket size={16} strokeWidth={1.75} role="img" aria-label="Kampanya kartlı" />}
           {locked && <Lock size={15} strokeWidth={1.75} role="img" aria-label="Kilitli" />}
         </span>
         {occupied && remaining != null && status !== 'req' && <Amount v={remaining} />}

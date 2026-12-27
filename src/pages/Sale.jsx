@@ -21,6 +21,7 @@ import OpenAdditionsModal from '../components/sale/modals/OpenAdditionsModal';
 import PriceChangeModal from '../components/sale/modals/PriceChangeModal';
 import AmountChangeModal from '../components/sale/modals/AmountChangeModal';
 import DiscountModal from '../components/sale/modals/DiscountModal';
+import CampaignModal from '../components/sale/modals/CampaignModal';
 import StartTableModal from '../components/sale/modals/StartTableModal';
 import TimerTableModal from '../components/sale/modals/TimerTableModal';
 import ConfirmDialog from '../components/sale/ui/ConfirmDialog';
@@ -34,7 +35,8 @@ import { purgeLegacyDraftKeys } from '../lib/additionFormat';
 import { runSaleTransaction } from '../lib/saleLoading';
 import { removeSplitBillPlan } from '../lib/splitBillStore';
 import { applyTimeLineRounding, computeCartTotals } from '../lib/additionDiscount';
-import { ADDITION_PERMISSIONS, TABLE_PERMISSIONS, TABLE_TIMER_PERMISSIONS } from '../lib/permissions';
+import { hasCampaigns } from '../lib/campaigns';
+import { ADDITION_PERMISSIONS, CAMPAIGN_PERMISSIONS, TABLE_PERMISSIONS, TABLE_TIMER_PERMISSIONS } from '../lib/permissions';
 import { usePermissions } from '../hooks/usePermissions';
 import {
   endSession,
@@ -827,7 +829,7 @@ export default function Sale() {
     }
   }, [activateTableFromGrid, canStartTimer, canStopTimer, closeModal, getAdditionDetails, handleLeaveTable, isPaymentLoading, openModal, showError, showNotice]);
 
-  const handleTableTransferred = useCallback(async (data) => {
+  const handleTableTransferred = useCallback(async (data, message) => {
     const table = data?.table;
     if (!table) return;
     const categoryName = table.category_name || 'Genel';
@@ -859,7 +861,7 @@ export default function Sale() {
     setSelectedStation(station);
     const additionId = data?.addition_id || await window.env.getKey('addition_id');
     if (additionId) await getAdditionDetails(additionId, { silent: true, force: true });
-    showNotice(`${categoryName}, ${table.name} masasına taşındı`);
+    showNotice(message || `${categoryName}, ${table.name} masasına taşındı`);
     setTablesRevision((value) => value + 1);
   }, [closeModal, getAdditionDetails, loadStation, showNotice]);
 
@@ -1052,6 +1054,7 @@ export default function Sale() {
   const cartTitle = addition?.name || tableInfo?.name || (isEditMode ? 'Düzenleme' : 'Hızlı satış');
   const refreshCart = (id) => getAdditionDetails(id, { silent: true, force: true });
   const isPc = selectedStation?.deviceType === 'pc';
+  const openTableCampaigns = () => openModal('campaigns', { table: { id: selectedTableId, name: tableInfo?.name || selectedStation.name, deviceType: selectedStation.deviceType } });
   const startPanel = (props) => (
     <StartTableModal
       key={selectedTableId}
@@ -1059,6 +1062,7 @@ export default function Sale() {
       tableName={tableInfo?.name || selectedStation.name}
       deviceType={selectedStation.deviceType || null}
       isPc={isPc}
+      onCampaigns={hasCampaigns() ? openTableCampaigns : undefined}
       onError={showError}
       onStarted={async (additionId) => {
         closeModal();
@@ -1079,6 +1083,28 @@ export default function Sale() {
           onSelectAddition={(id) => handleSelectAddition(id, false)}
           onCreate={handleCreateAddition}
           onEdit={() => openModal('editAddition')}
+        />
+      );
+    }
+    if (activeModal === 'campaigns') {
+      return (
+        <CampaignModal
+          table={modalData.table}
+          paymentMethods={catalog.paymentMethods}
+          can={{
+            sell: hasPermission(CAMPAIGN_PERMISSIONS.SELL),
+            cancel: hasPermission(CAMPAIGN_PERMISSIONS.CANCEL),
+            start: canStartTimer,
+            stop: canStopTimer,
+          }}
+          onClose={closeModal}
+          onChanged={async () => {
+            if (cartRef.current?.addition?.id) await refreshCart(cartRef.current.addition.id);
+            setTablesRevision((value) => value + 1);
+          }}
+          onNotice={showNotice}
+          onError={showError}
+          onConfirm={openConfirm}
         />
       );
     }
@@ -1181,6 +1207,7 @@ export default function Sale() {
           timerActionLabel={timerActionLabel}
           onTimerAction={handleTimerAction}
           onExtend={handleExtend}
+          onCampaigns={openTableCampaigns}
           onItemAmountChange={handleAmountChange}
           onRemoveItem={handleRemoveItem}
           onCancelAddition={handleCancelAddition}
@@ -1191,7 +1218,9 @@ export default function Sale() {
           onCustomerClick={() => openModal('customer')}
           onSettingsClick={() => openModal('settings')}
           onDiscountClick={canApplyDiscount ? () => openModal('discount') : undefined}
-          onPaymentClick={() => openModal('payment')}
+          onPaymentClick={() => (cart.timer?.campaign && cartTotals.remaining <= 0 && selectedStation
+            ? handleTableDoubleClick(selectedStation, cart.timer)
+            : openModal('payment'))}
           onKitchenSend={handleKitchenSend}
           onMove={canTransferTable || canTransferToTable ? handleMove : undefined}
           onOperationHistoryClick={() => openModal('operationHistory')}
@@ -1221,7 +1250,7 @@ export default function Sale() {
         <>
           <Head title={tableInfo.name} sub={tableInfo.category} close={handleLeaveTable} />
           <div className="pb flush">
-            {counter && <SessionSection counter={counter} session={selectedStation.session} isPc={isPc} manageLabel={timerActionLabel} onManage={handleTimerAction} onExtend={handleExtend} />}
+            {counter && <SessionSection counter={counter} session={selectedStation.session} isPc={isPc} manageLabel={timerActionLabel} onManage={handleTimerAction} onExtend={handleExtend} onCampaigns={openTableCampaigns} />}
             <p className="soft pad">Bu masada adisyon yok. Ürüne dokunun, adisyon açılsın.</p>
             <button type="button" className="row add" data-m={productsVisible || undefined} onClick={showProducts}><Plus {...sm} /><span>Ürün ekle</span></button>
           </div>
@@ -1315,6 +1344,7 @@ export default function Sale() {
                   cart={cart?.addition ? { id: cart.addition.id, remaining: cartTotals.remaining } : null}
                   onManageSession={(computer, session) => setManagedSession({ computer, session })}
                   onManageTimer={setManagedTimer}
+                  onCampaigns={(table) => openModal('campaigns', { table })}
                   onPay={async (table, timer) => { if (await handleSelectTable(table, timer)) openModal('payment'); }}
                   onTableDoubleClick={handleTableDoubleClick}
                   canStartTimer={canStartTimer}

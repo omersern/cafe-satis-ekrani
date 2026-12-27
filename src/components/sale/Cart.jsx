@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
-  ArrowRight, ChefHat, Clock, History, MoreHorizontal, Percent, Play, Plus, Printer, RotateCcw, Tag, Trash2, UserPlus, UserRound,
+  ArrowRight, ChefHat, Clock, History, MoreHorizontal, Percent, Play, Plus, Printer, RotateCcw, Tag, Ticket, Trash2, UserPlus, UserRound,
 } from 'lucide-react';
 import { formatDiscountLabel } from '../../lib/additionDiscount';
 import { cloudFetch } from '../../lib/cloudClient';
@@ -14,7 +14,7 @@ const DOUBLE_TAP_MS = 500;
 const CONFIRM_MS = 3000;
 const EXTEND_MINUTES = [15, 30, 60];
 
-export function SessionSection({ counter, session, isPc, manageLabel, onManage, onExtend }) {
+export function SessionSection({ counter, session, isPc, manageLabel, onManage, onExtend, onCampaigns }) {
   const [, setTick] = useState(0);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -39,7 +39,7 @@ export function SessionSection({ counter, session, isPc, manageLabel, onManage, 
         <i className="grow" />
         {manageLabel && <button type="button" className="pill" aria-label={manageLabel} onClick={onManage}><Clock {...sm} />Oturum</button>}
       </div>
-      {session?.durationMinutes != null && (
+      {session?.durationMinutes != null && !counter.campaign && (
         <div className="ext" role="group" aria-label="Süre ekle">
           {EXTEND_MINUTES.map((minutes) => (
             <button key={minutes} type="button" disabled={busy} aria-label={`${minutes} dakika ekle`} onClick={() => extend({ additionalMinutes: minutes })}>+{minutes} dk</button>
@@ -47,6 +47,7 @@ export function SessionSection({ counter, session, isPc, manageLabel, onManage, 
           {isPc && <button type="button" disabled={busy} onClick={() => extend({ unlimited: true })}>Sınırsız</button>}
         </div>
       )}
+      {onCampaigns && counter.campaign && <button type="button" className="row add" onClick={onCampaigns}><Ticket {...sm} /><span>Kampanya kartları</span></button>}
     </section>
   );
 }
@@ -62,6 +63,7 @@ export default function Cart({
   timerActionLabel,
   onTimerAction,
   onExtend,
+  onCampaigns,
   onItemAmountChange,
   onRemoveItem,
   onCancelAddition,
@@ -162,6 +164,7 @@ export default function Cart({
             manageLabel={timerActionLabel}
             onManage={onTimerAction}
             onExtend={onExtend}
+            onCampaigns={onCampaigns}
           />
         )}
         {!counter && timerActionLabel && (
@@ -238,7 +241,7 @@ export default function Cart({
         <div className="sum"><span>{paid > 0 ? 'Kalan' : 'Toplam'}</span><Money v={remaining} className="big" /></div>
         <div className="two">
           {tableInfo && cart.products.length > 0 && <Button variant="secondary" size="lg" loading={sending} onClick={sendToKitchen}><ChefHat {...sm} />Mutfağa gönder</Button>}
-          <Button size="lg" onClick={onPaymentClick}>{remaining <= 0 && paid > 0 ? 'Ödemeleri yönet' : 'Ödeme al'}</Button>
+          <Button size="lg" onClick={onPaymentClick}>{remaining > 0 ? 'Ödeme al' : cart.timer?.campaign ? 'Masayı kapat' : paid > 0 ? 'Ödemeleri yönet' : 'Ödeme al'}</Button>
         </div>
       </footer>
     </>
