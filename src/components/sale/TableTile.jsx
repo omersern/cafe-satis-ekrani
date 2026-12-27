@@ -12,12 +12,13 @@ function isAwaitingPayment(session, timer) {
   return session?.status === 'awaiting_payment' && !(timer && !timer.pausedAt);
 }
 
-/** free | order | open | run | low | over | paused | bill | req */
+/** free | order | auth | open | run | low | over | paused | bill | req */
 export function tableStatus(table, timer, request) {
   if (request) return 'req';
   if (isAwaitingPayment(table.session, timer)) return 'bill';
   const counter = timer || table.session;
   if (!counter) return table.additions[0] ? 'order' : 'free';
+  if (table.session?.sessionType === 'authority') return 'auth';
   if (counter.pausedAt) return 'paused';
   const left = remainingSeconds(counter);
   if (left == null) return 'open';
@@ -26,7 +27,7 @@ export function tableStatus(table, timer, request) {
 }
 
 const CAPTIONS = {
-  free: 'Boş', order: 'Dolu', open: 'Dolu', run: 'Dolu', low: 'Bitiyor', over: 'Süre doldu', paused: 'Duraklatıldı', bill: 'Hesap bekliyor',
+  free: 'Boş', order: 'Dolu', auth: 'Yetkili', open: 'Dolu', run: 'Dolu', low: 'Bitiyor', over: 'Süre doldu', paused: 'Duraklatıldı', bill: 'Hesap bekliyor',
 };
 
 /** Yalnız değişen rakam yeniden girer; her saniye çizilen listede sayaç bileşeni ağır kalıyor. */

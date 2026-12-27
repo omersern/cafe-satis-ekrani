@@ -367,3 +367,5 @@ p.err>button,div.err>button{flex:none}.scroll>.err{padding:10px 10px 10px 16px;m
 /* Üstte küçük sayaç, altında büyük masa adı. Uzun ad kesilmesin diye yazı kart genişliğine göre küçülür (--n: harf sayısı). */
 .tile .tile-t,.tile .tile-k{height:20px;margin-top:3px;font-size:1.0625rem;line-height:20px;letter-spacing:-.01em}.tile .tile-k{font-size:.875rem}
 .tile .tile-h{container-type:inline-size;width:100%;height:32px;margin-top:1px}.tile .tile-h b{font:600 clamp(.9375rem,calc((100cqi - 24px)/(var(--n)*.54)),1.625rem)/32px var(--font-display)!important;letter-spacing:-.02em}.tile .tile-p{margin-top:3px}
+/* Yetkili oturumu: ücretsiz açık masa, sarı */
+.tile[data-busy][data-s=auth]{--k:oklch(86% .175 98)}.tile[data-s=auth]>.tile-f{--b:oklch(88% .175 98);--c:#1c1c1c}.tile-w:has([data-s=auth]) .tile-q{color:var(--text-secondary)}

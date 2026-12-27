@@ -787,6 +787,13 @@ export default function Sale() {
           throw new Error(response?.message || 'Masa kapatılamadı.');
         }
         additionId = response?.data?.additionId || additionId;
+        if (response.data?.closed) {
+          // Ödenecek bir şey yok: adisyon sunucuda kapandı
+          await handleLeaveTable();
+          setTablesRevision((value) => value + 1);
+          showNotice(`${table.name} kapandı, ödenecek tutar yok`);
+          return;
+        }
         if (additionId) {
           await getAdditionDetails(additionId, { silent: true, force: true });
         }
@@ -818,7 +825,7 @@ export default function Sale() {
     } catch (error) {
       showError(error.message || 'İşlem başarısız.');
     }
-  }, [activateTableFromGrid, canStartTimer, canStopTimer, closeModal, getAdditionDetails, isPaymentLoading, openModal, showError]);
+  }, [activateTableFromGrid, canStartTimer, canStopTimer, closeModal, getAdditionDetails, handleLeaveTable, isPaymentLoading, openModal, showError, showNotice]);
 
   const handleTableTransferred = useCallback(async (data) => {
     const table = data?.table;

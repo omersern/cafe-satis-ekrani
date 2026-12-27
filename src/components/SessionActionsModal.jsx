@@ -63,7 +63,7 @@ export default function SessionActionsModal({ computer, session, onClose, onChan
   const total = (session.timeAmount || 0) + (session.productTotal || 0);
   const isClient = Boolean(machineId);
   const online = isClient && liveLastSeen && (now - new Date(liveLastSeen).getTime()) < 25000;
-  const who = session.memberUsername || (session.sessionType === 'member' ? 'Üye' : 'Misafir');
+  const who = session.memberUsername || ({ member: 'Üye', authority: 'Yetkili' }[session.sessionType] || 'Misafir');
 
   async function run(action) {
     setBusy(true); setError('');
