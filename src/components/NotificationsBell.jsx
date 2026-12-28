@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bell, BellOff, LifeBuoy, LogIn, Usb } from 'lucide-react';
+import { Bell, BellOff, LifeBuoy, LogIn, MonitorX, Usb } from 'lucide-react';
 import {
   clearAllNotifications,
   listNotifications,
@@ -13,6 +13,7 @@ import { useLoginRequests } from './sale/LoginRequestsNotifier';
 
 const TYPES = {
   support: ['Destek', LifeBuoy],
+  crash: ['Bilgisayar çöktü', MonitorX],
   usb_connected: ['USB takıldı', Usb],
   usb_disconnected: ['USB çıkarıldı', Usb],
 };

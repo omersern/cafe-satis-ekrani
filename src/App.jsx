@@ -122,9 +122,7 @@ export default function App() {
           element={
             <RequirePaired>
               <Protected>
-                <RequireDayOpen>
-                  <Computers />
-                </RequireDayOpen>
+                <Computers />
               </Protected>
             </RequirePaired>
           }

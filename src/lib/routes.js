@@ -3,7 +3,7 @@ export const ROUTES = {
   splash: '/splash',
   metro: '/metro',
   sale: '/sale',
-  computers: '/computers', // legacy → sale
+  computers: '/computers',
   additionReports: '/reports/additions',
   tariffs: '/tariffs',
   reservations: '/reservations',

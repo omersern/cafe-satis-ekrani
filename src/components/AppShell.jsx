@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  CalendarDays, ChartNoAxesColumn, CloudOff, CloudUpload, LayoutGrid, Menu as MenuIcon, Moon, ReceiptText,
+  CalendarDays, ChartNoAxesColumn, CloudOff, CloudUpload, LayoutGrid, Menu as MenuIcon, Monitor, Moon, ReceiptText,
   Settings as Cog, Sun, SunMedium, Tag, Ticket, UserRound,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -155,6 +155,7 @@ export default function AppShell({ children }) {
   const pages = [
     permissionsReady && hasPermission('reports.sales') && [ROUTES.metro, 'Genel bakış', ChartNoAxesColumn],
     can(PERMS.VIEW_REPORTS) && [ROUTES.additionReports, 'Adisyon raporu', ReceiptText],
+    [ROUTES.computers, 'Bilgisayarlar', Monitor],
     [ROUTES.tariffs, 'Tarifeler', Tag],
     (can(PERMS.DAY_OPEN) || can(PERMS.DAY_CLOSE)) && [ROUTES.day, 'Gün işlemleri', SunMedium],
   ].filter(Boolean);

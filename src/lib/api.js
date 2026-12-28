@@ -66,6 +66,14 @@ export async function listComputers(params = {}) {
   };
 }
 
+export async function getComputerHealth(historyOf) {
+  return cloudJson(`/cafeapp/clients/health${historyOf ? `?history=${encodeURIComponent(historyOf)}` : ''}`);
+}
+
+export async function listComputerCrashes(query) {
+  return cloudJson(`/cafeapp/clients/crashes?${new URLSearchParams(query)}`);
+}
+
 export async function getTablesState() {
   const response = await cloudJson('/cafeapp/tables-state');
   setStationTypes(response?.data?.stationTypes);
