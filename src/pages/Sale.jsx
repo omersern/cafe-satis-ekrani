@@ -1054,7 +1054,9 @@ export default function Sale() {
   const cartTitle = addition?.name || tableInfo?.name || (isEditMode ? 'Düzenleme' : 'Hızlı satış');
   const refreshCart = (id) => getAdditionDetails(id, { silent: true, force: true });
   const isPc = selectedStation?.deviceType === 'pc';
-  const openTableCampaigns = () => openModal('campaigns', { table: { id: selectedTableId, name: tableInfo?.name || selectedStation.name, deviceType: selectedStation.deviceType } });
+  const openTableCampaigns = hasCampaigns() && !isEditMode && tableInfo && isTimerTable(selectedStation)
+    ? () => openModal('campaigns', { table: { id: selectedTableId, name: tableInfo.name, deviceType: selectedStation.deviceType } })
+    : undefined;
   const startPanel = (props) => (
     <StartTableModal
       key={selectedTableId}
@@ -1062,7 +1064,7 @@ export default function Sale() {
       tableName={tableInfo?.name || selectedStation.name}
       deviceType={selectedStation.deviceType || null}
       isPc={isPc}
-      onCampaigns={hasCampaigns() ? openTableCampaigns : undefined}
+      onCampaigns={openTableCampaigns}
       onError={showError}
       onStarted={async (additionId) => {
         closeModal();

@@ -1,18 +1,22 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { ChevronRight, Plus, Trash2 } from 'lucide-react';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import useEscapeClose from '../../../hooks/useEscapeClose';
 import { campaignAction, getPaymentPermission, getTablesState, listMembers } from '../../../lib/api';
 import { campaignRules, cardLeft } from '../../../lib/campaigns';
 import { isTimerTable } from '../../../lib/stationTypes';
-import { indexTimers } from '../../../lib/tableState';
+import { indexTimers, toTables } from '../../../lib/tableState';
 import { Button, Head, Loading, Modal, Opt, Top, ic, low, mob, pull, sm, tl } from '../../ui/ui';
 import { methodIcon } from '../PaidList';
+import TableField from '../TableField';
 
 const nameOf = (method) => method.friendly_name || method.name || '';
 // Kampanya peşin satılır: Cari ve ikram olmaz.
 const isCash = (method) => ![method.name, method.friendly_name].some((name) => low(name).trim() === 'cari' || low(name).includes('ikram'));
-const memberLabel = (member) => `${member.displayName || member.username} (${member.username})`;
+const memberName = (member) => member.displayName || member.username;
+// "ayse" yazınca "Ayşe" de bulunsun
+const fold = (value) => low(value).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replaceAll('ı', 'i').trim();
+const SHOWN = 6;
 
 /** Kart bu masaya takılabilir mi? Bir bilgisayara tek kart takılır. */
 const accepts = (station, types, cards) => isTimerTable(station)
@@ -34,8 +38,8 @@ export default function CampaignModal({ table = null, paymentMethods, can, onClo
     try {
       const response = await getTablesState();
       if (!response?.status) throw new Error();
-      const { campaigns, stations = [], timers } = response.data;
-      setState({ at: Date.now(), campaigns: campaigns?.campaigns || [], cards: campaigns?.cards || [], stations, timers: indexTimers(timers) });
+      const { campaigns, stations = [], sessions = [], additions = [], categories = [], timers } = response.data;
+      setState({ at: Date.now(), campaigns: campaigns?.campaigns || [], cards: campaigns?.cards || [], stations: toTables(stations, sessions, additions), categories, timers: indexTimers(timers) });
       setFailed(false);
     } catch { setFailed(true); }
   }, []);
@@ -53,7 +57,7 @@ export default function CampaignModal({ table = null, paymentMethods, can, onClo
       : <main className="main"><Top title="Kampanyalar" /><div className="scroll">{body}</div></main>;
   }
 
-  const { campaigns, cards, stations, timers } = state;
+  const { campaigns, cards, stations, categories, timers } = state;
   const stationName = (id) => stations.find((station) => Number(station.id) === Number(id))?.name;
   const run = async (action, body, notice) => {
     setBusy(true);
@@ -95,6 +99,7 @@ export default function CampaignModal({ table = null, paymentMethods, can, onClo
         key={sold}
         fixedTable={table}
         stations={stations}
+        categories={categories}
         timers={timers}
         cards={cards}
         campaigns={campaigns}
@@ -118,6 +123,7 @@ export default function CampaignModal({ table = null, paymentMethods, can, onClo
           at={state.at}
           table={table}
           stations={stations}
+          categories={categories}
           timers={timers}
           cards={cards}
           can={can}
@@ -224,7 +230,7 @@ const FromStart = ({ on, onChange }) => (
   <Checkbox checked={on} onCheckedChange={(value) => onChange(value === true)} label="Masada geçen süreyi de karttan say" description="Kapalıysa şu ana kadarki ücret adisyonda kalır." />
 );
 
-function CardDetail({ card, at, table, stations, timers, cards, can, busy, stationName, onBack, onAttach, onRelease, onUndo, onCancel }) {
+function CardDetail({ card, at, table, stations, categories, timers, cards, can, busy, stationName, onBack, onAttach, onRelease, onUndo, onCancel }) {
   const options = stations.filter((station) => accepts(station, card.stationTypes, cards));
   const [stationId, setStationId] = useState(() => (table && options.some((item) => Number(item.id) === Number(table.id)) ? String(table.id) : ''));
   const [fromStart, setFromStart] = useState(false);
@@ -239,13 +245,7 @@ function CardDetail({ card, at, table, stations, timers, cards, can, busy, stati
         <div className="kv"><span>Süre</span><span className="num">{cardLeft(card, at)}</span></div>
         {active && !card.stationId && can.start && (
           <>
-            <label className="fld">
-              <span>Masa</span>
-              <select value={stationId} disabled={busy} onChange={(event) => { setStationId(event.target.value); setFromStart(false); }}>
-                <option value="">Masa seçin</option>
-                {options.map((item) => <option key={item.id} value={item.id}>{item.name}{timers[item.id] ? ', dolu' : ''}</option>)}
-              </select>
-            </label>
+            <TableField title="Hangi masaya takılsın?" placeholder="Masa seçin" tables={options} categories={categories} timers={timers} value={stationId} disabled={busy} onChange={(id) => { setStationId(id); setFromStart(false); }} />
             {timer && !timer.campaign && <FromStart on={fromStart} onChange={setFromStart} />}
           </>
         )}
@@ -266,10 +266,84 @@ function CardDetail({ card, at, table, stations, timers, cards, can, busy, stati
   );
 }
 
-function SellForm({ fixedTable, stations, timers, cards, campaigns, paymentMethods, busy, onBack, onSell, onError }) {
+/** Serbest ad; yazdıkça eşleşen üyeleri önerir. Listeden seçilirse kart üyeye bağlanır. */
+function PersonInput({ label, person, members, autoFocus, onChange }) {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const listRef = useRef(null);
+  const id = useId();
+  const words = fold(person.name).split(/\s+/);
+  const found = open ? members.filter((item) => {
+    const text = fold(`${memberName(item)} ${item.username} ${item.phone || ''}`);
+    return words.every((word) => text.includes(word));
+  }) : [];
+  // Adı yazılanla başlayanlar önce
+  const starts = (item) => fold(memberName(item)).startsWith(words.join(' '));
+  const shown = [...found.filter(starts), ...found.filter((item) => !starts(item))].slice(0, SHOWN);
+  const listed = shown.length > 0;
+  const member = members.find((item) => item.id === person.memberId);
+
+  useEffect(() => { if (listed) listRef.current?.scrollIntoView({ block: 'nearest' }); }, [listed]);
+
+  const show = (next) => { setOpen(next); setActive(-1); };
+  const pick = (item) => { onChange({ name: memberName(item), memberId: item.id }); show(false); };
+  const onKeyDown = (event) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!open) show(true);
+      else if (listed) setActive((active + (event.key === 'ArrowDown' ? 1 : active < 0 ? 0 : -1) + shown.length) % shown.length);
+    } else if (event.key === 'Enter' && listed && shown[active]) {
+      event.preventDefault();
+      pick(shown[active]);
+    } else if (event.key === 'Escape' && listed) {
+      event.preventDefault();
+      event.stopPropagation(); // yalnızca liste kapansın, form değil
+      show(false);
+    }
+  };
+
+  return (
+    <div className="combo">
+      <label className="fld">
+        <span>{label}{member && `, üye: ${member.username}`}</span>
+        <input
+          value={person.name}
+          role="combobox"
+          aria-expanded={listed}
+          aria-controls={listed ? id : undefined}
+          aria-activedescendant={listed && shown[active] ? `${id}-${active}` : undefined}
+          aria-autocomplete="list"
+          autoComplete="off"
+          autoFocus={autoFocus}
+          maxLength={128}
+          onChange={(event) => { onChange({ name: event.target.value, memberId: null }); show(true); }}
+          onClick={() => show(true)}
+          onBlur={() => show(false)}
+          onKeyDown={onKeyDown}
+        />
+      </label>
+      {listed && (
+        // Dokununca odak alanda kalsın, yoksa seçimden önce liste kapanır
+        <div ref={listRef} className="combo-list" onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()}>
+          <ul id={id} role="listbox" aria-label="Üyeler">
+            {shown.map((item, index) => (
+              <li key={item.id} id={`${id}-${index}`} role="option" aria-selected={index === active} onClick={() => pick(item)}>
+                <span>{memberName(item)}</span>
+                <small>{[item.username, item.phone].filter(Boolean).join(', ')}</small>
+              </li>
+            ))}
+          </ul>
+          {found.length > shown.length && <p>{found.length - shown.length} üye daha var, aramak için yazın.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SellForm({ fixedTable, stations, categories, timers, cards, campaigns, paymentMethods, busy, onBack, onSell, onError }) {
   const methods = paymentMethods.filter(isCash);
   const [campaignId, setCampaignId] = useState(campaigns.length === 1 ? campaigns[0].id : null);
-  const [names, setNames] = useState(['']);
+  const [people, setPeople] = useState([{ name: '', memberId: null }]);
   const [pickedMethod, setMethodId] = useState(null);
   const methodId = pickedMethod ?? methods[0]?.id ?? null;
   const [fromStart, setFromStart] = useState(true);
@@ -279,7 +353,7 @@ function SellForm({ fixedTable, stations, timers, cards, campaigns, paymentMetho
   const clientRef = useRef(`${Date.now()}-${Math.random().toString(36).slice(2)}`);
   const campaign = campaigns.find((item) => item.id === campaignId);
   const [stationId, setStationId] = useState('');
-  const options = fixedTable ? [] : stations.filter((station) => accepts(station, campaign?.stationTypes || [], cards) && !(station.deviceType === 'pc' && names.length > 1));
+  const options = fixedTable ? [] : stations.filter((station) => accepts(station, campaign?.stationTypes || [], cards) && !(station.deviceType === 'pc' && people.length > 1));
   const table = fixedTable || options.find((item) => String(item.id) === stationId);
   const timer = table && timers[table.id];
   const fitsTable = !table || !campaign?.stationTypes.length || campaign.stationTypes.includes(table.deviceType);
@@ -294,13 +368,9 @@ function SellForm({ fixedTable, stations, timers, cards, campaigns, paymentMetho
     event.preventDefault();
     if (busy) return;
     if (!campaign) { onError('Paket seçin.'); return; }
-    const people = names.map((value) => {
-      const member = members.find((item) => memberLabel(item) === value.trim());
-      return { name: member ? member.displayName || member.username : value.trim(), memberId: member?.id ?? null };
-    });
-    if (people.some((person) => !person.name)) { onError('Her kart için isim yazın.'); return; }
+    if (people.some((person) => !person.name.trim())) { onError('Her kart için isim yazın.'); return; }
     onSell({
-      campaignId, people, paymentType: methodId, clientRef: clientRef.current,
+      campaignId, people: people.map((person) => ({ ...person, name: person.name.trim() })), paymentType: methodId, clientRef: clientRef.current,
       ...(table && fitsTable ? { stationId: Number(table.id), fromStart: Boolean(timer) && !timer.campaign && fromStart } : {}),
     });
   };
@@ -324,28 +394,24 @@ function SellForm({ fixedTable, stations, timers, cards, campaigns, paymentMetho
         <fieldset disabled={busy}>
           <legend>Kimin için?</legend>
           <div className="people">
-            {names.map((name, index) => (
+            {people.map((person, index) => (
               <div className="person" key={index}>
-                <label className="fld">
-                  <span>{names.length > 1 ? `${index + 1}. kişinin adı` : 'Müşterinin adı'}</span>
-                  <input value={name} list="campaign-members" autoComplete="off" autoFocus={index === names.length - 1} maxLength={128} onChange={(event) => setNames(names.map((old, i) => (i === index ? event.target.value : old)))} />
-                </label>
-                {names.length > 1 && <Button variant="ghost" iconOnly aria-label={`${index + 1}. kişiyi çıkar`} onClick={() => setNames(names.filter((_, i) => i !== index))}><Trash2 {...sm} /></Button>}
+                <PersonInput
+                  label={people.length > 1 ? `${index + 1}. kişinin adı` : 'Müşterinin adı'}
+                  person={person}
+                  members={members}
+                  autoFocus={index === people.length - 1}
+                  onChange={(next) => setPeople(people.map((old, i) => (i === index ? next : old)))}
+                />
+                {people.length > 1 && <Button variant="ghost" iconOnly aria-label={`${index + 1}. kişiyi çıkar`} onClick={() => setPeople(people.filter((_, i) => i !== index))}><Trash2 {...sm} /></Button>}
               </div>
             ))}
             <p className="soft">Kayıtlı olması gerekmez, istediğiniz adı yazabilirsiniz. Üyeyse çıkan listeden seçin.</p>
           </div>
-          <datalist id="campaign-members">{members.map((item) => <option key={item.id} value={memberLabel(item)} />)}</datalist>
-          {!single && names.length < 20 && <button type="button" className="row add" onClick={() => setNames([...names, ''])}><Plus {...sm} /><span>Kişi ekle</span></button>}
+          {!single && people.length < 20 && <button type="button" className="row add" onClick={() => setPeople([...people, { name: '', memberId: null }])}><Plus {...sm} /><span>Kişi ekle</span></button>}
         </fieldset>
         {!fixedTable && (
-          <label className="fld">
-            <span>Masa</span>
-            <select value={table ? stationId : ''} disabled={busy} onChange={(event) => setStationId(event.target.value)}>
-              <option value="">Masasız, kart beklesin</option>
-              {options.map((item) => <option key={item.id} value={item.id}>{item.name}{timers[item.id] ? ', dolu' : ''}</option>)}
-            </select>
-          </label>
+          <TableField title="Hangi masaya takılsın?" placeholder="Masasız, kart beklesin" tables={options} categories={categories} timers={timers} value={stationId} disabled={busy} onChange={setStationId} />
         )}
         {timer && !timer.campaign && fitsTable && <FromStart on={fromStart} onChange={setFromStart} />}
         <fieldset disabled={busy}>
@@ -361,7 +427,7 @@ function SellForm({ fixedTable, stations, timers, cards, campaigns, paymentMetho
       <footer className="pf">
         {!allowed && <p className="soft">Bu cihazda ödeme alma kapalı.</p>}
         <Button size="lg" type="submit" loading={busy} disabled={!allowed || !methodId || !campaign}>
-          {campaign ? `${tl(campaign.price * names.length)} al, ${names.length} kart ver` : 'Paket seçin'}
+          {campaign ? `${tl(campaign.price * people.length)} al, ${people.length} kart ver` : 'Paket seçin'}
         </Button>
       </footer>
     </form>

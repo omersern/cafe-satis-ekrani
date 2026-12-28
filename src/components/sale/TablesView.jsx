@@ -12,7 +12,7 @@ import {
 import { isTimerTable } from '../../lib/stationTypes';
 import { hasCampaigns, tableHasCard } from '../../lib/campaigns';
 import { isClientOnline } from '../../lib/clientOnline';
-import { indexTimers, toTables } from '../../lib/tableState';
+import { groupByCategory, indexTimers, toTables } from '../../lib/tableState';
 import useEscapeClose from '../../hooks/useEscapeClose';
 import ScreenViewerModal from '../ScreenViewerModal';
 import { Button, Chips, Loading, MenuAt, buzz, ic, sm, swallowTap } from '../ui/ui';
@@ -399,9 +399,7 @@ export default function TablesView({
   const shownCategory = category === WAITING && !waiting.length ? ALL : category;
   const shown = tables.filter((table) => shownCategory === ALL
     || (shownCategory === WAITING ? waiting.includes(table) : Number(table.categoryId) === Number(shownCategory)));
-  const groups = categories.map((item) => [item, shown.filter((table) => Number(table.categoryId) === Number(item.id))]);
-  const rest = shown.filter((table) => !categories.some((item) => Number(item.id) === Number(table.categoryId)));
-  if (rest.length) groups.push([{ id: 'rest', name: 'Diğer' }, rest]);
+  const groups = groupByCategory(shown, categories);
   const overTable = drag?.over != null && String(drag.source.id) !== drag.over && tables.find((item) => String(item.id) === drag.over);
 
   return (
@@ -431,7 +429,7 @@ export default function TablesView({
         </div>
       )}
       <div className="scroll" ref={scrollRef}>
-        {groups.map(([item, list]) => list.length > 0 && (
+        {groups.map(([item, list]) => (
           <section key={item.id} className="group" data-all={shownCategory === ALL || undefined}>
             <header><h2>{item.name}</h2></header>
             <div className="grid">

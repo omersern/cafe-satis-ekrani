@@ -10,6 +10,14 @@ export function indexTimers(raw) {
   return map;
 }
 
+/** [kategori, masalar] çiftleri, kategori sırasıyla; kategorisizler sonda. Boş kategori gelmez. */
+export function groupByCategory(tables, categories) {
+  const inside = (category) => tables.filter((table) => Number(table.categoryId) === Number(category.id));
+  const groups = categories.map((category) => [category, inside(category)]);
+  groups.push([{ id: 'rest', name: 'Diğer' }, tables.filter((table) => !categories.some((item) => Number(item.id) === Number(table.categoryId)))]);
+  return groups.filter(([, list]) => list.length);
+}
+
 /** Sunucudaki istasyon, oturum ve adisyonları tek masa kaydında birleştirir. */
 export function toTables(stations, sessions, additions) {
   return stations.map((station) => {

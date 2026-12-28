@@ -47,7 +47,7 @@ export function SessionSection({ counter, session, isPc, manageLabel, onManage, 
           {isPc && <button type="button" disabled={busy} onClick={() => extend({ unlimited: true })}>Sınırsız</button>}
         </div>
       )}
-      {onCampaigns && counter.campaign && <button type="button" className="row add" onClick={onCampaigns}><Ticket {...sm} /><span>Kampanya kartları</span></button>}
+      {onCampaigns && <button type="button" className="row add" onClick={onCampaigns}><Ticket {...sm} /><span>{counter.campaign ? 'Kampanya kartları' : 'Kampanya kartı tak'}</span></button>}
     </section>
   );
 }
@@ -169,6 +169,9 @@ export default function Cart({
         )}
         {!counter && timerActionLabel && (
           <button type="button" className="row add" onClick={onTimerAction}><Play {...sm} /><span>{timerActionLabel}, süreyi başlat</span></button>
+        )}
+        {!counter && onCampaigns && (
+          <button type="button" className="row add" onClick={onCampaigns}><Ticket {...sm} /><span>Kampanya kartı tak</span></button>
         )}
         <ul className="lines">
           <AnimatePresence initial={false}>
